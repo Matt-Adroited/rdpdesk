@@ -1,0 +1,463 @@
+const { invoke } = window.__TAURI__.core;
+
+/* ---------------- field schema: drives the whole editor ---------------- */
+const TABS = [
+  {
+    id: "connection", label: "Connection",
+    fields: [
+      { key: "host", label: "Host / address", type: "text", ph: "server.example.com" },
+      { key: "port", label: "Port", type: "number", min: 1, max: 65535 },
+      { key: "username", label: "Username", type: "text" },
+      { key: "domain", label: "Domain", type: "text" },
+      { key: "password", label: "Password", type: "password",
+        hint: "Stored in plain text in profiles.json — leave empty to be asked at launch." },
+      { key: "group", label: "Group (folder in sidebar)", type: "text", ph: "e.g. Work" },
+      { key: "adminConsole", label: "Admin / console session (/admin)", type: "check" },
+    ],
+  },
+  {
+    id: "display", label: "Display",
+    fields: [
+      { key: "fullscreen", label: "Fullscreen (/f)", type: "check" },
+      { key: "multimon", label: "Use all monitors (/multimon)", type: "check" },
+      { key: "width", label: "Width (0 = default)", type: "number", min: 0, max: 8192 },
+      { key: "height", label: "Height (0 = default)", type: "number", min: 0, max: 8192 },
+      { key: "dynamicResolution", label: "Dynamic resolution (resize with window)", type: "check" },
+      { key: "smartSizing", label: "Smart sizing (scale to window)", type: "check" },
+      { key: "scale", label: "Desktop scale", type: "select",
+        options: [["0", "Default"], ["100", "100 %"], ["140", "140 %"], ["180", "180 %"]] },
+      { key: "bpp", label: "Color depth", type: "select",
+        options: [["0", "Default"], ["32", "32 bpp"], ["24", "24 bpp"], ["16", "16 bpp"], ["15", "15 bpp"], ["8", "8 bpp"]] },
+    ],
+  },
+  {
+    id: "devices", label: "Audio & Devices",
+    fields: [
+      { key: "sound", label: "Play sound locally (/sound)", type: "check" },
+      { key: "microphone", label: "Redirect microphone", type: "check" },
+      { key: "clipboard", label: "Share clipboard", type: "check" },
+      { key: "printers", label: "Redirect printers", type: "check" },
+      { key: "smartcard", label: "Redirect smartcards", type: "check" },
+      { key: "homeDrive", label: "Share home directory (+home-drive)", type: "check" },
+      { key: "drives", label: "Shared folders (/drive:name,path)", type: "drives" },
+    ],
+  },
+  {
+    id: "performance", label: "Performance",
+    fields: [
+      { key: "networkType", label: "Connection type (/network)", type: "select",
+        options: [["", "Not set"], ["auto", "Auto detect"], ["modem", "Modem"], ["broadband", "Broadband"], ["lan", "LAN"]] },
+      { key: "gfx", label: "Graphics pipeline (/gfx)", type: "select",
+        options: [["", "Default"], ["progressive", "Progressive"], ["RFX", "RemoteFX"], ["AVC420", "H.264 AVC420"], ["AVC444", "H.264 AVC444"]] },
+      { key: "compression", label: "Compression", type: "check" },
+      { key: "fonts", label: "Font smoothing", type: "check" },
+      { key: "wallpaper", label: "Show wallpaper", type: "check" },
+      { key: "themes", label: "Themes", type: "check" },
+      { key: "aero", label: "Desktop composition (Aero)", type: "check" },
+      { key: "windowDrag", label: "Full window drag", type: "check" },
+      { key: "menuAnims", label: "Menu animations", type: "check" },
+    ],
+  },
+  {
+    id: "security", label: "Security",
+    fields: [
+      { key: "security", label: "Protocol security (/sec)", type: "select",
+        options: [["", "Negotiate (default)"], ["nla", "NLA"], ["tls", "TLS"], ["rdp", "RDP"], ["ext", "NLA extended"]] },
+      { key: "certPolicy", label: "Certificate policy (/cert)", type: "select",
+        options: [["", "Ask (default)"], ["tofu", "Trust on first use"], ["ignore", "Ignore (insecure)"]] },
+    ],
+  },
+  {
+    id: "gateway", label: "Gateway",
+    fields: [
+      { key: "gatewayHost", label: "Gateway host", type: "text", ph: "gw.example.com (empty = no gateway)" },
+      { key: "gatewayPort", label: "Gateway port", type: "number", min: 0, max: 65535 },
+      { key: "gatewayUser", label: "Gateway username", type: "text" },
+      { key: "gatewayDomain", label: "Gateway domain", type: "text" },
+      { key: "gatewayPassword", label: "Gateway password", type: "password",
+        hint: "Stored in plain text in profiles.json." },
+    ],
+  },
+  {
+    id: "advanced", label: "Advanced",
+    fields: [
+      { key: "customArgs", label: "Extra xfreerdp arguments (appended verbatim)", type: "textarea",
+        ph: "/kbd:layout:0x409 +auto-reconnect /timeout:9000",
+        hint: "Anything xfreerdp accepts. Shell-style quoting supported. See `xfreerdp /help`." },
+    ],
+  },
+];
+
+const DEFAULT_PROFILE = {
+  id: "", name: "", group: "",
+  host: "", port: 3389, username: "", domain: "", password: "", adminConsole: false,
+  fullscreen: false, multimon: false, width: 0, height: 0,
+  smartSizing: false, dynamicResolution: true, scale: 0, bpp: 0,
+  sound: true, microphone: false, clipboard: true, printers: false,
+  smartcard: false, homeDrive: false, drives: [],
+  networkType: "auto", gfx: "", compression: true, fonts: true,
+  wallpaper: true, themes: true, aero: false, windowDrag: false, menuAnims: false,
+  security: "", certPolicy: "tofu",
+  gatewayHost: "", gatewayPort: 443, gatewayUser: "", gatewayDomain: "", gatewayPassword: "",
+  customArgs: "",
+};
+
+/* ---------------- state ---------------- */
+let profiles = [];
+let current = null;        // working copy being edited
+let activeTab = "connection";
+let running = [];
+
+const $ = (id) => document.getElementById(id);
+
+/* ---------------- sidebar ---------------- */
+function renderList() {
+  const list = $("profile-list");
+  const q = $("search").value.trim().toLowerCase();
+  list.innerHTML = "";
+  const filtered = profiles.filter(
+    (p) => !q || p.name.toLowerCase().includes(q) || p.host.toLowerCase().includes(q)
+  );
+  let lastGroup = null;
+  for (const p of filtered) {
+    const group = p.group || "Ungrouped";
+    if (group !== lastGroup) {
+      lastGroup = group;
+      const gl = document.createElement("div");
+      gl.className = "group-label";
+      gl.textContent = group;
+      list.appendChild(gl);
+    }
+    const item = document.createElement("div");
+    item.className = "profile-item" + (current && current.id === p.id ? " active" : "");
+    if (running.some((r) => r.profileId === p.id)) {
+      const dot = document.createElement("span");
+      dot.className = "dot";
+      item.appendChild(dot);
+    }
+    const name = document.createElement("span");
+    name.textContent = p.name;
+    item.appendChild(name);
+    const host = document.createElement("span");
+    host.className = "host";
+    host.textContent = p.host;
+    item.appendChild(host);
+    item.onclick = () => selectProfile(p.id);
+    item.ondblclick = () => launch(p.id);
+    list.appendChild(item);
+  }
+  if (!filtered.length) {
+    list.innerHTML = '<div class="group-label">No profiles</div>';
+  }
+}
+
+function renderRunning() {
+  const box = $("running-list");
+  box.innerHTML = "";
+  if (!running.length) {
+    box.innerHTML = '<p class="empty">None</p>';
+    return;
+  }
+  for (const r of running) {
+    const row = document.createElement("div");
+    row.className = "run-item";
+    row.innerHTML = `<span class="dot"></span><span>${escapeHtml(r.profileName)}</span>`;
+    const kill = document.createElement("button");
+    kill.className = "kill";
+    kill.title = "Disconnect";
+    kill.textContent = "✕";
+    kill.onclick = async () => {
+      await invoke("kill_session", { sessionId: r.sessionId });
+      await pollRunning();
+    };
+    row.appendChild(kill);
+    box.appendChild(row);
+  }
+}
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+/* ---------------- editor ---------------- */
+function selectProfile(id) {
+  const p = profiles.find((x) => x.id === id);
+  if (!p) return;
+  current = structuredClone(p);
+  showEditor();
+}
+
+function newProfile() {
+  current = structuredClone(DEFAULT_PROFILE);
+  current.name = "New profile";
+  showEditor();
+  $("f-name").focus();
+  $("f-name").select();
+}
+
+function showEditor() {
+  $("placeholder").hidden = true;
+  $("editor").hidden = false;
+  $("f-name").value = current.name;
+  renderTabs();
+  renderForm();
+  renderList();
+  updatePreview();
+}
+
+function renderTabs() {
+  const nav = $("tabs");
+  nav.innerHTML = "";
+  for (const t of TABS) {
+    const b = document.createElement("button");
+    b.className = "tab" + (t.id === activeTab ? " active" : "");
+    b.textContent = t.label;
+    b.onclick = () => { activeTab = t.id; renderTabs(); renderForm(); };
+    nav.appendChild(b);
+  }
+}
+
+function renderForm() {
+  const tab = TABS.find((t) => t.id === activeTab);
+  const form = $("form");
+  form.innerHTML = "";
+  const grid = document.createElement("div");
+  grid.className = "grid";
+  for (const f of tab.fields) grid.appendChild(buildField(f));
+  form.appendChild(grid);
+}
+
+function buildField(f) {
+  const wrap = document.createElement("div");
+  wrap.className = "field" + (f.type === "check" ? " check" : "") +
+    (f.type === "textarea" || f.type === "drives" ? " wide" : "");
+
+  if (f.type === "check") {
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.id = "fld-" + f.key;
+    input.checked = !!current[f.key];
+    input.onchange = () => { current[f.key] = input.checked; updatePreview(); };
+    const label = document.createElement("label");
+    label.htmlFor = input.id;
+    label.textContent = f.label;
+    wrap.append(input, label);
+    return wrap;
+  }
+
+  const label = document.createElement("label");
+  label.textContent = f.label;
+  wrap.appendChild(label);
+
+  if (f.type === "select") {
+    const sel = document.createElement("select");
+    for (const [val, text] of f.options) {
+      const o = document.createElement("option");
+      o.value = val;
+      o.textContent = text;
+      sel.appendChild(o);
+    }
+    sel.value = String(current[f.key] ?? "");
+    sel.onchange = () => {
+      const isNum = typeof DEFAULT_PROFILE[f.key] === "number";
+      current[f.key] = isNum ? Number(sel.value) : sel.value;
+      updatePreview();
+    };
+    wrap.appendChild(sel);
+  } else if (f.type === "textarea") {
+    const ta = document.createElement("textarea");
+    ta.value = current[f.key] || "";
+    if (f.ph) ta.placeholder = f.ph;
+    ta.oninput = () => { current[f.key] = ta.value; updatePreview(); };
+    wrap.appendChild(ta);
+  } else if (f.type === "drives") {
+    wrap.appendChild(buildDrivesEditor());
+  } else {
+    const input = document.createElement("input");
+    input.type = f.type;
+    if (f.ph) input.placeholder = f.ph;
+    if (f.min !== undefined) input.min = f.min;
+    if (f.max !== undefined) input.max = f.max;
+    input.value = current[f.key] ?? "";
+    input.oninput = () => {
+      current[f.key] = f.type === "number" ? Number(input.value || 0) : input.value;
+      updatePreview();
+    };
+    wrap.appendChild(input);
+  }
+
+  if (f.hint) {
+    const hint = document.createElement("span");
+    hint.className = "hint";
+    hint.textContent = f.hint;
+    wrap.appendChild(hint);
+  }
+  return wrap;
+}
+
+function buildDrivesEditor() {
+  const box = document.createElement("div");
+  box.className = "drives-rows";
+  const render = () => {
+    box.innerHTML = "";
+    current.drives.forEach((d, i) => {
+      const row = document.createElement("div");
+      row.className = "drive-row";
+      const name = document.createElement("input");
+      name.type = "text"; name.className = "dname"; name.placeholder = "share name";
+      name.value = d.name;
+      name.oninput = () => { d.name = name.value; updatePreview(); };
+      const path = document.createElement("input");
+      path.type = "text"; path.className = "dpath"; path.placeholder = "/local/path";
+      path.value = d.path;
+      path.oninput = () => { d.path = path.value; updatePreview(); };
+      const rm = document.createElement("button");
+      rm.className = "small"; rm.textContent = "✕";
+      rm.onclick = () => { current.drives.splice(i, 1); render(); updatePreview(); };
+      row.append(name, path, rm);
+      box.appendChild(row);
+    });
+    const add = document.createElement("button");
+    add.className = "small";
+    add.textContent = "＋ Add folder";
+    add.onclick = () => { current.drives.push({ name: "", path: "" }); render(); };
+    box.appendChild(add);
+  };
+  render();
+  return box;
+}
+
+let previewTimer = null;
+function updatePreview() {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(async () => {
+    try {
+      $("cmd-text").textContent = await invoke("preview_command", { profile: current });
+    } catch (e) {
+      $("cmd-text").textContent = String(e);
+    }
+  }, 150);
+}
+
+/* ---------------- actions ---------------- */
+async function saveCurrent() {
+  if (!current) return null;
+  current.name = $("f-name").value.trim();
+  try {
+    profiles = await invoke("save_profile", { profile: current });
+    if (!current.id) {
+      // pick up the id assigned by the backend
+      const saved = profiles.find((p) => p.name === current.name && p.host === current.host);
+      if (saved) current.id = saved.id;
+    }
+    renderList();
+    toast("Saved");
+    return current.id;
+  } catch (e) {
+    toast(String(e), true);
+    return null;
+  }
+}
+
+async function deleteCurrent() {
+  if (!current || !current.id) return;
+  profiles = await invoke("delete_profile", { id: current.id });
+  current = null;
+  $("editor").hidden = true;
+  $("placeholder").hidden = false;
+  renderList();
+}
+
+async function duplicateCurrent() {
+  if (!current) return;
+  current = structuredClone(current);
+  current.id = "";
+  current.name += " (copy)";
+  showEditor();
+  toast("Duplicated — save to keep");
+}
+
+function askPassword(title) {
+  return new Promise((resolve) => {
+    const dlg = $("pw-dialog");
+    $("pw-title").textContent = title;
+    $("pw-input").value = "";
+    dlg.onclose = () => resolve(dlg.returnValue === "ok" ? $("pw-input").value : null);
+    dlg.showModal();
+    $("pw-input").focus();
+  });
+}
+
+async function launch(id) {
+  // launching the selected profile: persist edits first
+  if (current && (current.id === id || !current.id)) {
+    const savedId = await saveCurrent();
+    if (!savedId) return;
+    id = savedId;
+  }
+  const p = profiles.find((x) => x.id === id);
+  if (!p) return;
+  let password = null;
+  if (!p.password) {
+    const who = p.username || "current user";
+    password = await askPassword(`Password for ${who}@${p.host}`);
+    if (password === null) return; // cancelled
+    if (password === "") password = null; // connect without /p
+  }
+  try {
+    await invoke("launch_session", { id, password });
+    toast(`Launched ${p.name}`);
+    setTimeout(pollRunning, 500);
+  } catch (e) {
+    toast(String(e), true);
+  }
+}
+
+async function pollRunning() {
+  try {
+    const poll = await invoke("running_sessions");
+    running = poll.running;
+    renderRunning();
+    renderList();
+    for (const f of poll.finished) {
+      if (f.failedFast || f.error) {
+        const msg = f.error || "exited immediately";
+        toast(`${f.profileName}: ${msg}`, true);
+        console.error(`Session failed (${f.profileName}): ${msg}\nlog: ${f.logPath}`);
+      } else {
+        toast(`Session ended: ${f.profileName}`);
+      }
+    }
+  } catch { /* backend not ready yet */ }
+}
+
+let toastTimer = null;
+function toast(msg, isError = false) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.className = isError ? "error" : "";
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, isError ? 5000 : 2200);
+}
+
+/* ---------------- init ---------------- */
+async function init() {
+  $("btn-new").onclick = newProfile;
+  $("btn-save").onclick = saveCurrent;
+  $("btn-delete").onclick = deleteCurrent;
+  $("btn-duplicate").onclick = duplicateCurrent;
+  $("btn-launch").onclick = () => current && launch(current.id);
+  $("search").oninput = renderList;
+  $("f-name").oninput = () => { if (current) current.name = $("f-name").value; };
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); saveCurrent(); }
+  });
+
+  profiles = await invoke("load_profiles");
+  renderList();
+  pollRunning();
+  setInterval(pollRunning, 2000);
+}
+
+init();

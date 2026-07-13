@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RDPDesk</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <div class="side-head">
+        <span class="logo">⬢</span>
+        <h1>RDPDesk</h1>
+      </div>
+      <div class="side-tools">
+        <input id="search" type="search" placeholder="Search profiles…" />
+        <button id="btn-new" class="primary" title="New profile">＋</button>
+      </div>
+      <nav id="profile-list"></nav>
+      <div id="running-panel">
+        <h2>Active sessions</h2>
+        <div id="running-list"><p class="empty">None</p></div>
+      </div>
+    </aside>
+
+    <main id="main">
+      <div id="placeholder">
+        <div class="ph-icon">🖥️</div>
+        <p>Select a profile or create a new one.</p>
+      </div>
+
+      <div id="editor" hidden>
+        <header id="editor-head">
+          <input id="f-name" type="text" placeholder="Profile name" />
+          <div class="head-actions">
+            <button id="btn-launch" class="primary">▶ Launch</button>
+            <button id="btn-save">Save</button>
+            <button id="btn-duplicate">Duplicate</button>
+            <button id="btn-delete" class="danger">Delete</button>
+          </div>
+        </header>
+
+        <nav id="tabs"></nav>
+        <section id="form"></section>
+
+        <footer id="cmd-preview">
+          <span class="cmd-label">command</span>
+          <code id="cmd-text"></code>
+        </footer>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="pw-dialog">
+    <form method="dialog">
+      <h3 id="pw-title">Password required</h3>
+      <input id="pw-input" type="password" placeholder="Password" autocomplete="off" />
+      <div class="dlg-actions">
+        <button value="cancel">Cancel</button>
+        <button id="pw-ok" value="ok" class="primary">Connect</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
