@@ -24,6 +24,7 @@ const TABS = [
       { key: "height", label: "Height (0 = default)", type: "number", min: 0, max: 8192 },
       { key: "dynamicResolution", label: "Dynamic resolution (resize with window)", type: "check" },
       { key: "smartSizing", label: "Smart sizing (scale to window)", type: "check" },
+      { key: "floatbar", label: "Session toolbar (hover tab at top of RDP window)", type: "check" },
       { key: "scale", label: "Desktop scale", type: "select",
         options: [["0", "Default"], ["100", "100 %"], ["140", "140 %"], ["180", "180 %"]] },
       { key: "bpp", label: "Color depth", type: "select",
@@ -92,7 +93,7 @@ const DEFAULT_PROFILE = {
   id: "", name: "", group: "",
   host: "", port: 3389, username: "", domain: "", password: "", adminConsole: false,
   fullscreen: false, multimon: false, width: 0, height: 0,
-  smartSizing: false, dynamicResolution: true, scale: 0, bpp: 0,
+  smartSizing: false, dynamicResolution: true, scale: 0, bpp: 0, floatbar: false,
   sound: true, microphone: false, clipboard: true, printers: false,
   smartcard: false, homeDrive: false, drives: [],
   networkType: "auto", gfx: "", compression: true, fonts: true,
@@ -453,6 +454,11 @@ async function init() {
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); saveCurrent(); }
   });
+
+  // tray hands off launches that need the password prompt
+  const { listen } = window.__TAURI__.event;
+  listen("tray-launch", (e) => launch(e.payload));
+  listen("launch-error", (e) => toast(e.payload, true));
 
   profiles = await invoke("load_profiles");
   renderList();

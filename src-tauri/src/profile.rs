@@ -38,6 +38,9 @@ pub struct Profile {
     pub dynamic_resolution: bool,
     pub scale: u32,
     pub bpp: u32,
+    /// Hover toolbar at the top edge of the session window (pin, minimize,
+    /// fullscreen toggle, disconnect).
+    pub floatbar: bool,
 
     // Audio & devices
     pub sound: bool,
@@ -94,6 +97,7 @@ impl Default for Profile {
             dynamic_resolution: true,
             scale: 0,
             bpp: 0,
+            floatbar: false,
             sound: true,
             microphone: false,
             clipboard: true,
@@ -174,6 +178,10 @@ impl Profile {
         }
         if self.bpp > 0 {
             args.push(format!("/bpp:{}", self.bpp));
+        }
+        if self.floatbar {
+            // visible in both windowed and fullscreen; collapses to a tab
+            args.push("/floatbar:sticky:off,default:visible,show:always".into());
         }
 
         // Audio & devices
@@ -270,6 +278,7 @@ mod tests {
             domain: "CORP".into(),
             password: "secret".into(),
             fullscreen: true,
+            floatbar: true,
             gateway_host: "gw.corp.com".into(),
             gateway_user: "matt".into(),
             gateway_password: "gwpass".into(),
@@ -285,6 +294,7 @@ mod tests {
         assert!(joined.contains("/d:CORP"));
         assert!(joined.contains("/p:secret"));
         assert!(args.contains(&"/f".to_string()));
+        assert!(joined.contains("/floatbar:sticky:off,default:visible,show:always"));
         assert!(joined.contains("/drive:dl,/home/matt/Downloads"));
         assert!(joined.contains("/sec:nla"));
         assert!(joined.contains("/gateway:g:gw.corp.com,u:matt,p:gwpass"));

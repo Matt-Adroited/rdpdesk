@@ -10,7 +10,9 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager, State};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent, Wry};
 use uuid::Uuid;
 
 struct SessionEntry {
@@ -114,12 +116,74 @@ fn write_profiles(app: &AppHandle, profiles: &[Profile]) -> Result<(), String> {
     fs::write(&path, data).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-fn load_profiles(app: AppHandle) -> Result<Vec<Profile>, String> {
-    let mut profiles = read_profiles(&app)?;
+fn read_profiles_sorted(app: &AppHandle) -> Result<Vec<Profile>, String> {
+    let mut profiles = read_profiles(app)?;
     profiles.sort_by(|a, b| (a.group.to_lowercase(), a.name.to_lowercase())
         .cmp(&(b.group.to_lowercase(), b.name.to_lowercase())));
     Ok(profiles)
+}
+
+#[tauri::command]
+fn load_profiles(app: AppHandle) -> Result<Vec<Profile>, String> {
+    read_profiles_sorted(&app)
+}
+
+/// Tray menu mirroring the sidebar: ungrouped profiles at the top level,
+/// groups as submenus, then Show Window / Quit.
+fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let menu = Menu::new(app)?;
+    let profiles = read_profiles_sorted(app).unwrap_or_default();
+
+    // profiles arrive sorted by group, so equal groups are consecutive
+    let mut groups: Vec<(String, Vec<&Profile>)> = Vec::new();
+    for p in &profiles {
+        let g = p.group.trim().to_string();
+        match groups.last_mut() {
+            Some((name, list)) if *name == g => list.push(p),
+            _ => groups.push((g, vec![p])),
+        }
+    }
+
+    for (gname, list) in &groups {
+        if gname.is_empty() {
+            for p in list {
+                menu.append(&MenuItem::with_id(
+                    app, format!("launch:{}", p.id), &p.name, true, None::<&str>,
+                )?)?;
+            }
+        } else {
+            let sub = Submenu::new(app, gname, true)?;
+            for p in list {
+                sub.append(&MenuItem::with_id(
+                    app, format!("launch:{}", p.id), &p.name, true, None::<&str>,
+                )?)?;
+            }
+            menu.append(&sub)?;
+        }
+    }
+
+    if !profiles.is_empty() {
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+    }
+    menu.append(&MenuItem::with_id(app, "show", "Show Window", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?)?;
+    Ok(menu)
+}
+
+fn refresh_tray_menu(app: &AppHandle) {
+    if let Some(tray) = app.tray_by_id("tray") {
+        if let Ok(menu) = tray_menu(app) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
 }
 
 #[tauri::command]
@@ -137,6 +201,7 @@ fn save_profile(app: AppHandle, mut profile: Profile) -> Result<Vec<Profile>, St
         profiles.push(profile);
     }
     write_profiles(&app, &profiles)?;
+    refresh_tray_menu(&app);
     load_profiles(app)
 }
 
@@ -145,6 +210,7 @@ fn delete_profile(app: AppHandle, id: String) -> Result<Vec<Profile>, String> {
     let mut profiles = read_profiles(&app)?;
     profiles.retain(|p| p.id != id);
     write_profiles(&app, &profiles)?;
+    refresh_tray_menu(&app);
     load_profiles(app)
 }
 
@@ -155,13 +221,13 @@ fn preview_command(profile: Profile) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn launch_session(
-    app: AppHandle,
-    state: State<Sessions>,
-    id: String,
-    password: Option<String>,
-) -> Result<String, String> {
-    let profiles = read_profiles(&app)?;
+fn launch_session(app: AppHandle, id: String, password: Option<String>) -> Result<String, String> {
+    spawn_session(&app, &id, password)
+}
+
+fn spawn_session(app: &AppHandle, id: &str, password: Option<String>) -> Result<String, String> {
+    let state: State<Sessions> = app.state();
+    let profiles = read_profiles(app)?;
     let profile = profiles
         .iter()
         .find(|p| p.id == id)
@@ -259,6 +325,42 @@ fn kill_session(state: State<Sessions>, session_id: String) -> Result<(), String
 fn main() {
     tauri::Builder::default()
         .manage(Sessions::default())
+        .setup(|app| {
+            let icon = app
+                .default_window_icon()
+                .expect("bundled window icon")
+                .clone();
+            TrayIconBuilder::with_id("tray")
+                .icon(icon)
+                .tooltip("RDPDesk")
+                .menu(&tray_menu(app.handle())?)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "show" => show_main_window(app),
+                    "quit" => app.exit(0),
+                    id => {
+                        let Some(pid) = id.strip_prefix("launch:") else { return };
+                        let profiles = read_profiles(app).unwrap_or_default();
+                        let Some(p) = profiles.iter().find(|p| p.id == pid) else { return };
+                        if p.password.is_empty() {
+                            // needs the GUI password prompt — hand off to the frontend
+                            show_main_window(app);
+                            let _ = app.emit("tray-launch", pid.to_string());
+                        } else if let Err(e) = spawn_session(app, pid, None) {
+                            show_main_window(app);
+                            let _ = app.emit("launch-error", format!("{}: {e}", p.name));
+                        }
+                    }
+                })
+                .build(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // closing the window keeps RDPDesk in the tray; Quit lives there
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let _ = window.hide();
+                api.prevent_close();
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             load_profiles,
             save_profile,

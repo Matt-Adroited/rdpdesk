@@ -11,6 +11,7 @@
   --green: #3fb950;
   --radius: 8px;
   font-size: 14px;
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -152,6 +153,7 @@ input[type="search"], select, textarea {
   outline: none;
 }
 input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+select option { background: var(--bg-raised); color: var(--text); }
 input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; }
 textarea { resize: vertical; min-height: 70px; font-family: ui-monospace, monospace; font-size: 12.5px; }
 

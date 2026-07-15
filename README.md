@@ -27,6 +27,15 @@ cargo tauri build    # produces deb/rpm/AppImage bundles
 
 ## Notes
 
+- **Tray icon**: RDPDesk sits in the system tray with your profiles in the
+  menu (groups become submenus). Closing the main window minimizes to the
+  tray — use *Quit* in the tray menu to exit. On GNOME the tray needs the
+  [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/);
+  KDE shows it out of the box.
+- **Session toolbar**: enable *Session toolbar* on the Display tab for a
+  hover tab at the top of the RDP window (pin, minimize, fullscreen toggle,
+  disconnect). FreeRDP applies options at connect time only — changing
+  profile settings requires reconnecting the session.
 - Profiles are stored at `~/.config/dev.matt.rdpdesk/profiles.json`.
   **Passwords are stored in plain text** — leave the password field empty to
   be prompted at launch instead.
