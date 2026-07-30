@@ -36,6 +36,14 @@ cargo tauri build    # produces deb/rpm/AppImage bundles
   hover tab at the top of the RDP window (pin, minimize, fullscreen toggle,
   disconnect). FreeRDP applies options at connect time only — changing
   profile settings requires reconnecting the session.
+- **Sizing a session**: the Display tab's *Size / resolution* dropdown offers
+  percentages of your screen plus common resolutions; picking one fills in
+  width/height and enables smart sizing. Hosts that build their own session
+  (Windows, xrdp) open at that resolution. Servers mirroring a physical
+  monitor keep their own, so RDPDesk finds the session window once the window
+  manager maps it and sizes it to match, with the desktop scaled into it.
+  *Dynamic resolution* is the alternative — it asks the server to resize
+  instead, and xfreerdp refuses to combine the two.
 - **Log**: the *☰ Log* button at the bottom of the sidebar opens a persistent
   application log — every launch (command shown with masked password), session
   end, and failure including the xfreerdp error lines. Failures don't toast —
