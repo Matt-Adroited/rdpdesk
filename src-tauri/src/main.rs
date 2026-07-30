@@ -57,22 +57,106 @@ struct SessionsPoll {
     finished: Vec<FinishedSession>,
 }
 
-/// Last [ERROR] lines from an xfreerdp log, stripped of the log prefix.
-fn extract_errors(log_path: &PathBuf) -> String {
-    let Ok(text) = fs::read_to_string(log_path) else { return String::new() };
-    let errors: Vec<&str> = text
+/// Last `n` [ERROR] lines from an xfreerdp log, stripped of the log prefix.
+fn error_lines(log_path: &PathBuf, n: usize) -> Vec<String> {
+    let Ok(text) = fs::read_to_string(log_path) else { return Vec::new() };
+    let mut errors: Vec<String> = text
         .lines()
         .filter(|l| l.contains("[ERROR]"))
-        .map(|l| l.rsplit("] - ").next().unwrap_or(l).trim())
+        .map(|l| l.rsplit("] - ").next().unwrap_or(l).trim().to_string())
         .collect();
-    errors
-        .iter()
-        .rev()
-        .take(2)
-        .rev()
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(" · ")
+    errors.split_off(errors.len().saturating_sub(n))
+}
+
+/// Short error summary for toasts.
+fn extract_errors(log_path: &PathBuf) -> String {
+    error_lines(log_path, 2).join(" · ")
+}
+
+fn fmt_duration(secs: u64) -> String {
+    if secs >= 3600 {
+        format!("{}h {}m", secs / 3600, (secs % 3600) / 60)
+    } else if secs >= 60 {
+        format!("{}m {}s", secs / 60, secs % 60)
+    } else {
+        format!("{secs}s")
+    }
+}
+
+/// Application event log: one timestamped line per event in rdpdesk.log,
+/// rotated once at ~1 MB (rdpdesk.log.1 keeps the previous megabyte).
+fn app_log_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_log_dir().map_err(|e| e.to_string())?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join("rdpdesk.log"))
+}
+
+/// Append an entry to the app log and push it live to the frontend.
+/// Continuation lines in `msg` (separated by \n) should be pre-indented.
+fn log_event(app: &AppHandle, level: &str, msg: &str) {
+    let Ok(path) = app_log_path(app) else { return };
+    if fs::metadata(&path).map(|m| m.len() > 1_000_000).unwrap_or(false) {
+        let _ = fs::rename(&path, path.with_extension("log.1"));
+    }
+    let ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+    let line = format!("{ts} [{level}] {msg}");
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&path) {
+        use std::io::Write;
+        let _ = writeln!(f, "{line}");
+    }
+    let _ = app.emit("log", line);
+}
+
+#[tauri::command]
+fn read_log(app: AppHandle) -> Result<String, String> {
+    let path = app_log_path(&app)?;
+    if !path.exists() {
+        return Ok(String::new());
+    }
+    let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    // cap what the viewer loads; the full file stays on disk
+    const MAX: usize = 512 * 1024;
+    if text.len() > MAX {
+        let cut = text.len() - MAX;
+        let start = text[cut..].find('\n').map(|i| cut + i + 1).unwrap_or(cut);
+        return Ok(text[start..].to_string());
+    }
+    Ok(text)
+}
+
+#[tauri::command]
+fn clear_log(app: AppHandle) -> Result<(), String> {
+    let path = app_log_path(&app)?;
+    let _ = fs::remove_file(path.with_extension("log.1"));
+    fs::write(&path, "").map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn log_path(app: AppHandle) -> Result<String, String> {
+    Ok(app_log_path(&app)?.display().to_string())
+}
+
+/// Keep only the newest 30 xfreerdp session logs (never touching the logs of
+/// sessions still running).
+fn prune_session_logs(dir: &std::path::Path, keep: &[PathBuf]) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    let mut logs: Vec<(SystemTime, PathBuf)> = rd
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            name.starts_with("session-") && name.ends_with(".log")
+        })
+        .filter(|e| !keep.contains(&e.path()))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    if logs.len() <= 30 {
+        return;
+    }
+    logs.sort_by_key(|(t, _)| *t);
+    for (_, p) in logs.iter().take(logs.len() - 30) {
+        let _ = fs::remove_file(p);
+    }
 }
 
 /// Locate the FreeRDP client. Prefers xfreerdp3 (Debian/Ubuntu's name for the
@@ -226,6 +310,14 @@ fn launch_session(app: AppHandle, id: String, password: Option<String>) -> Resul
 }
 
 fn spawn_session(app: &AppHandle, id: &str, password: Option<String>) -> Result<String, String> {
+    let result = spawn_session_inner(app, id, password);
+    if let Err(e) = &result {
+        log_event(app, "ERROR", &format!("Launch failed: {e}"));
+    }
+    result
+}
+
+fn spawn_session_inner(app: &AppHandle, id: &str, password: Option<String>) -> Result<String, String> {
     let state: State<Sessions> = app.state();
     let profiles = read_profiles(app)?;
     let profile = profiles
@@ -240,6 +332,8 @@ fn spawn_session(app: &AppHandle, id: &str, password: Option<String>) -> Result<
         .app_log_dir()
         .map_err(|e| e.to_string())?;
     fs::create_dir_all(&log_dir).map_err(|e| e.to_string())?;
+    let active: Vec<PathBuf> = state.running.lock().unwrap().values().map(|e| e.log_path.clone()).collect();
+    prune_session_logs(&log_dir, &active);
     let log_path = log_dir.join(format!("session-{session_id}.log"));
     let log_file = fs::File::create(&log_path).map_err(|e| e.to_string())?;
     let log_file2 = log_file.try_clone().map_err(|e| e.to_string())?;
@@ -251,6 +345,14 @@ fn spawn_session(app: &AppHandle, id: &str, password: Option<String>) -> Result<
         .stderr(Stdio::from(log_file2))
         .spawn()
         .map_err(|e| format!("Failed to start xfreerdp: {e}"))?;
+
+    let masked = profile.build_args(password.as_deref(), true).unwrap_or_default();
+    log_event(app, "INFO", &format!(
+        "Launched \"{}\" (pid {}): xfreerdp {}",
+        profile.name,
+        child.id(),
+        shell_words::join(&masked)
+    ));
 
     let entry = SessionEntry {
         child,
@@ -270,22 +372,35 @@ fn spawn_session(app: &AppHandle, id: &str, password: Option<String>) -> Result<
 /// Reaps finished children; returns what is running plus newly-finished
 /// sessions (with extracted errors) since the last poll.
 #[tauri::command]
-fn running_sessions(state: State<Sessions>) -> SessionsPoll {
+fn running_sessions(app: AppHandle, state: State<Sessions>) -> SessionsPoll {
     let mut map = state.running.lock().unwrap();
     let mut newly_finished = Vec::new();
     map.retain(|_, entry| {
         if matches!(entry.child.try_wait(), Ok(None)) {
             return true;
         }
+        let dur = fmt_duration(entry.started.elapsed().as_secs());
         let failed_fast = entry.started.elapsed().as_secs() < 10;
-        let error = extract_errors(&entry.log_path);
-        if !failed_fast && error.is_empty() {
-            let _ = fs::remove_file(&entry.log_path); // clean end, drop the log
+        let errs = error_lines(&entry.log_path, 8);
+        if failed_fast || !errs.is_empty() {
+            let mut msg = if failed_fast {
+                format!("\"{}\" failed {dur} after launch", entry.profile_name)
+            } else {
+                format!("Session ended: {} ({dur}, with errors)", entry.profile_name)
+            };
+            for l in &errs {
+                msg.push_str("\n    ");
+                msg.push_str(l);
+            }
+            msg.push_str(&format!("\n    full log: {}", entry.log_path.display()));
+            log_event(&app, if failed_fast { "ERROR" } else { "WARN" }, &msg);
+        } else {
+            log_event(&app, "INFO", &format!("Session ended: {} ({dur})", entry.profile_name));
         }
         newly_finished.push(FinishedSession {
             profile_name: entry.profile_name.clone(),
             failed_fast,
-            error,
+            error: extract_errors(&entry.log_path),
             log_path: entry.log_path.display().to_string(),
         });
         false
@@ -311,12 +426,15 @@ fn running_sessions(state: State<Sessions>) -> SessionsPoll {
 }
 
 #[tauri::command]
-fn kill_session(state: State<Sessions>, session_id: String) -> Result<(), String> {
+fn kill_session(app: AppHandle, state: State<Sessions>, session_id: String) -> Result<(), String> {
     let mut map = state.running.lock().unwrap();
     if let Some(entry) = map.get_mut(&session_id) {
         entry.child.kill().map_err(|e| e.to_string())?;
         let _ = entry.child.wait();
-        let _ = fs::remove_file(&entry.log_path);
+        let dur = fmt_duration(entry.started.elapsed().as_secs());
+        log_event(&app, "INFO", &format!(
+            "Disconnected \"{}\" ({dur}, closed from app)", entry.profile_name
+        ));
         map.remove(&session_id);
     }
     Ok(())
@@ -352,6 +470,11 @@ fn main() {
                     }
                 })
                 .build(app)?;
+            log_event(
+                app.handle(),
+                "INFO",
+                concat!("RDPDesk ", env!("CARGO_PKG_VERSION"), " started"),
+            );
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -368,7 +491,10 @@ fn main() {
             preview_command,
             launch_session,
             running_sessions,
-            kill_session
+            kill_session,
+            read_log,
+            clear_log,
+            log_path
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

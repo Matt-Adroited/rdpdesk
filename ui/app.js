@@ -108,6 +108,8 @@ let profiles = [];
 let current = null;        // working copy being edited
 let activeTab = "connection";
 let running = [];
+let logLines = [];
+let logOpen = false;
 
 const $ = (id) => document.getElementById(id);
 
@@ -197,6 +199,8 @@ function newProfile() {
 }
 
 function showEditor() {
+  logOpen = false;
+  $("logview").hidden = true;
   $("placeholder").hidden = true;
   $("editor").hidden = false;
   $("f-name").value = current.name;
@@ -409,8 +413,8 @@ async function launch(id) {
     await invoke("launch_session", { id, password });
     toast(`Launched ${p.name}`);
     setTimeout(pollRunning, 500);
-  } catch (e) {
-    toast(String(e), true);
+  } catch {
+    openLog(); // failure details were just logged by the backend
   }
 }
 
@@ -421,13 +425,8 @@ async function pollRunning() {
     renderRunning();
     renderList();
     for (const f of poll.finished) {
-      if (f.failedFast || f.error) {
-        const msg = f.error || "exited immediately";
-        toast(`${f.profileName}: ${msg}`, true);
-        console.error(`Session failed (${f.profileName}): ${msg}\nlog: ${f.logPath}`);
-      } else {
-        toast(`Session ended: ${f.profileName}`);
-      }
+      // failures are in the log (the backend lights the badge) — no toast
+      if (!f.failedFast && !f.error) toast(`Session ended: ${f.profileName}`);
     }
   } catch { /* backend not ready yet */ }
 }
@@ -440,6 +439,81 @@ function toast(msg, isError = false) {
   t.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, isError ? 5000 : 2200);
+}
+
+/* ---------------- log viewer ---------------- */
+function logLineEl(line) {
+  const el = document.createElement("div");
+  el.className = "log-line" +
+    (line.includes("[ERROR]") ? " err" : line.includes("[WARN]") ? " warn" : "") +
+    (/^\s/.test(line) ? " cont" : "");
+  el.textContent = line;
+  return el;
+}
+
+function renderLog() {
+  const body = $("log-body");
+  const q = $("log-filter").value.trim().toLowerCase();
+  body.innerHTML = "";
+  for (const line of logLines) {
+    if (q && !line.toLowerCase().includes(q)) continue;
+    body.appendChild(logLineEl(line));
+  }
+  if (!body.children.length) {
+    const empty = document.createElement("div");
+    empty.className = "log-line";
+    empty.textContent = q ? "Nothing matches the filter." : "Log is empty.";
+    body.appendChild(empty);
+  }
+  body.scrollTop = body.scrollHeight;
+}
+
+async function openLog() {
+  logOpen = true;
+  $("placeholder").hidden = true;
+  $("editor").hidden = true;
+  $("logview").hidden = false;
+  $("log-badge").hidden = true;
+  try {
+    const text = await invoke("read_log");
+    logLines = text ? text.split("\n").filter((l) => l.length) : [];
+    $("log-head").querySelector("h2").title = await invoke("log_path");
+  } catch (e) {
+    logLines = [String(e)];
+  }
+  renderLog();
+}
+
+function closeLog() {
+  logOpen = false;
+  $("logview").hidden = true;
+  if (current) $("editor").hidden = false;
+  else $("placeholder").hidden = false;
+}
+
+async function copyLog() {
+  const text = Array.from($("log-body").children).map((el) => el.textContent).join("\n");
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+  toast("Log copied to clipboard");
+}
+
+async function clearLog() {
+  try {
+    await invoke("clear_log");
+    logLines = [];
+    renderLog();
+  } catch (e) {
+    toast(String(e), true);
+  }
 }
 
 /* ---------------- init ---------------- */
@@ -455,10 +529,33 @@ async function init() {
     if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); saveCurrent(); }
   });
 
+  $("btn-log").onclick = () => (logOpen ? closeLog() : openLog());
+  $("log-close").onclick = closeLog;
+  $("log-copy").onclick = copyLog;
+  $("log-clear").onclick = clearLog;
+  $("log-filter").oninput = renderLog;
+
   // tray hands off launches that need the password prompt
   const { listen } = window.__TAURI__.event;
   listen("tray-launch", (e) => launch(e.payload));
-  listen("launch-error", (e) => toast(e.payload, true));
+  listen("launch-error", openLog); // tray launch failed — show the details
+
+  // backend pushes each appended log entry (may span multiple lines)
+  listen("log", (e) => {
+    const lines = String(e.payload).split("\n").filter((l) => l.length);
+    logLines.push(...lines);
+    if (logLines.length > 5000) logLines.splice(0, logLines.length - 5000);
+    if (logOpen) {
+      const q = $("log-filter").value.trim().toLowerCase();
+      const body = $("log-body");
+      for (const l of lines) {
+        if (!q || l.toLowerCase().includes(q)) body.appendChild(logLineEl(l));
+      }
+      body.scrollTop = body.scrollHeight;
+    } else if (lines.some((l) => l.includes("[ERROR]"))) {
+      $("log-badge").hidden = false;
+    }
+  });
 
   profiles = await invoke("load_profiles");
   renderList();

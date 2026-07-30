@@ -196,6 +196,36 @@ button.small { padding: 4px 10px; font-size: 12.5px; }
   user-select: text; word-break: break-all;
 }
 
+/* ---------- log viewer ---------- */
+.side-foot { border-top: 1px solid var(--border); padding: 10px 12px; }
+.side-foot button {
+  width: 100%; display: flex; align-items: center; justify-content: center;
+  gap: 7px; font-size: 13px; color: var(--text-dim);
+}
+.side-foot button:hover { color: var(--text); }
+.badge {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--danger); display: inline-block;
+}
+
+#logview { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+#log-head {
+  display: flex; align-items: center; gap: 10px;
+  padding: 14px 20px; border-bottom: 1px solid var(--border);
+}
+#log-head h2 { font-size: 15px; font-weight: 600; margin-right: auto; }
+#log-head input { width: 220px; }
+#log-body {
+  flex: 1; overflow: auto; padding: 12px 20px;
+  font-family: ui-monospace, "JetBrains Mono", monospace;
+  font-size: 12px; line-height: 1.6;
+  user-select: text; white-space: pre-wrap; word-break: break-word;
+}
+.log-line { color: var(--text-dim); }
+.log-line.err { color: var(--danger); }
+.log-line.warn { color: #d9a824; }
+.log-line.cont { padding-left: 20px; opacity: .85; }
+
 /* ---------- dialog & toast ---------- */
 dialog {
   background: var(--bg-panel); color: var(--text);

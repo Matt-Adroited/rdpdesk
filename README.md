@@ -36,6 +36,13 @@ cargo tauri build    # produces deb/rpm/AppImage bundles
   hover tab at the top of the RDP window (pin, minimize, fullscreen toggle,
   disconnect). FreeRDP applies options at connect time only — changing
   profile settings requires reconnecting the session.
+- **Log**: the *☰ Log* button at the bottom of the sidebar opens a persistent
+  application log — every launch (command shown with masked password), session
+  end, and failure including the xfreerdp error lines. Failures don't toast —
+  they light a red badge on the Log button (or open the log directly when you
+  just clicked Launch). On disk: `~/.local/share/dev.matt.rdpdesk/logs/`
+  (`rdpdesk.log`, rotated at ~1 MB; the newest 30 per-session xfreerdp logs
+  are kept).
 - Profiles are stored at `~/.config/dev.matt.rdpdesk/profiles.json`.
   **Passwords are stored in plain text** — leave the password field empty to
   be prompted at launch instead.

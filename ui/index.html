@@ -22,6 +22,9 @@
         <h2>Active sessions</h2>
         <div id="running-list"><p class="empty">None</p></div>
       </div>
+      <div class="side-foot">
+        <button id="btn-log">☰ Log <span id="log-badge" class="badge" hidden></span></button>
+      </div>
     </aside>
 
     <main id="main">
@@ -48,6 +51,17 @@
           <span class="cmd-label">command</span>
           <code id="cmd-text"></code>
         </footer>
+      </div>
+
+      <div id="logview" hidden>
+        <header id="log-head">
+          <h2>Log</h2>
+          <input id="log-filter" type="search" placeholder="Filter…" />
+          <button id="log-copy" class="small">Copy</button>
+          <button id="log-clear" class="small">Clear</button>
+          <button id="log-close" class="small" title="Close">✕</button>
+        </header>
+        <pre id="log-body"></pre>
       </div>
     </main>
   </div>
