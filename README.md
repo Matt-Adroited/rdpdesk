@@ -43,6 +43,13 @@ cargo tauri build    # produces deb/rpm/AppImage bundles
   just clicked Launch). On disk: `~/.local/share/dev.matt.rdpdesk/logs/`
   (`rdpdesk.log`, rotated at ~1 MB; the newest 30 per-session xfreerdp logs
   are kept).
+- **Changed host keys**: if a server's TLS certificate no longer matches the
+  pin in `~/.config/freerdp/server/<host>_<port>.pem`, RDPDesk shows the new
+  fingerprint and offers *Accept & reconnect*, which removes the stale pin so
+  the next connect re-pins it. Servers that present a *different* certificate
+  on a redirected connection (GNOME Remote Login's handover, some brokers) can
+  never satisfy the pin — set the profile's certificate policy to *Ignore* on
+  the Security tab instead.
 - Profiles are stored at `~/.config/dev.matt.rdpdesk/profiles.json`.
   **Passwords are stored in plain text** — leave the password field empty to
   be prompted at launch instead.
