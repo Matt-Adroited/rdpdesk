@@ -15,6 +15,10 @@ uuid = { version = "1", features = ["v4"] }
 shell-words = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# resize session windows the server refused to size (pure Rust, no C deps)
+x11rb = "0.13"
+
 [profile.release]
 strip = true
 lto = true

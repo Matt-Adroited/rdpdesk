@@ -20,8 +20,8 @@ const TABS = [
     fields: [
       { key: "fullscreen", label: "Fullscreen (/f)", type: "check" },
       { key: "multimon", label: "Use all monitors (/multimon)", type: "check" },
-      { key: "windowSize", label: "Requested size", type: "sizepreset",
-        hint: "Fills in width/height below and turns on smart sizing. Windows hosts honour the request; a server mirroring a physical monitor keeps its own resolution, and smart sizing then lets you drag the window to any size with the desktop scaled to fit." },
+      { key: "windowSize", label: "Size / resolution", type: "sizepreset",
+        hint: "Fills in width/height below and turns on smart sizing. Hosts that build their own session (Windows, xrdp) open at this resolution; a server mirroring a physical monitor keeps its own, so RDPDesk sizes the window to match once it appears and the desktop is scaled into it." },
       { key: "width", label: "Width (0 = default)", type: "number", min: 0, max: 8192,
         hint: "Desktop size requested from the server, not a local window size." },
       { key: "height", label: "Height (0 = default)", type: "number", min: 0, max: 8192 },
@@ -319,6 +319,15 @@ function buildField(f) {
 // percentages have to come from the requested size instead.
 const SIZE_PCTS = [90, 80, 70, 60, 50];
 
+const RESOLUTIONS = [
+  ["16:9", [[1280, 720], [1600, 900], [1920, 1080], [2560, 1440], [3200, 1800], [3840, 2160]]],
+  ["16:10", [[1280, 800], [1440, 900], [1680, 1050], [1920, 1200], [2560, 1600], [2880, 1800]]],
+  ["Ultrawide", [[2560, 1080], [3440, 1440], [3840, 1600], [5120, 1440]]],
+  ["Laptop / netbook", [[1366, 768], [1536, 864], [1600, 1200], [2256, 1504]]],
+  ["4:3 and 5:4", [[1024, 768], [1152, 864], [1280, 1024], [1400, 1050], [1600, 1200]]],
+  ["High DPI", [[3072, 1728], [4096, 2160], [5120, 2880], [3840, 2400]]],
+];
+
 function screenPixels() {
   const dpr = window.devicePixelRatio || 1;
   return [Math.round(window.screen.width * dpr), Math.round(window.screen.height * dpr)];
@@ -333,50 +342,60 @@ function sizeForPct(pct) {
 function buildSizePreset() {
   const sel = document.createElement("select");
   const [sw, sh] = screenPixels();
-  const opts = [["", "Remote resolution (no scaling)"]];
+
+  const addOption = (parent, value, text) => {
+    const o = document.createElement("option");
+    o.value = value;
+    o.textContent = text;
+    parent.appendChild(o);
+    return o;
+  };
+  const addGroup = (label) => {
+    const g = document.createElement("optgroup");
+    g.label = label;
+    sel.appendChild(g);
+    return g;
+  };
+
+  addOption(sel, "", "Remote resolution (no scaling)");
+
+  const pctGroup = addGroup("Percent of this screen");
   for (const pct of SIZE_PCTS) {
     const [w, h] = sizeForPct(pct);
-    opts.push([String(pct), `${pct} % of screen — ${w}×${h}`]);
+    addOption(pctGroup, `${w}x${h}`, `${pct} % — ${w}×${h}`);
+  }
+  for (const [label, list] of RESOLUTIONS) {
+    const g = addGroup(label);
+    for (const [w, h] of list) addOption(g, `${w}x${h}`, `${w} × ${h}`);
   }
 
-  // reflect whatever width/height are currently set
+  // reflect whatever width/height are set, adding a Custom entry if needed
   let selected = "";
   if (current.width > 0 && current.height > 0) {
-    const match = SIZE_PCTS.find((pct) => {
-      const [w] = sizeForPct(pct);
-      return Math.abs(w - current.width) <= 2;
-    });
-    if (match) {
-      selected = String(match);
-    } else {
-      selected = "custom";
-      opts.push(["custom", `Custom — ${current.width}×${current.height}`]);
+    selected = `${current.width}x${current.height}`;
+    if (!sel.querySelector(`option[value="${selected}"]`)) {
+      addOption(addGroup("Custom"), selected, `${current.width} × ${current.height}`);
     }
   }
-
-  for (const [val, text] of opts) {
-    const o = document.createElement("option");
-    o.value = val;
-    o.textContent = text;
-    sel.appendChild(o);
-  }
   sel.value = selected;
+
   sel.onchange = () => {
-    if (sel.value === "custom") return;
-    const pct = Number(sel.value || 0);
-    if (!pct) {
+    const [w, h] = sel.value.split("x").map(Number);
+    if (!w || !h) {
       current.width = 0;
       current.height = 0;
     } else {
-      [current.width, current.height] = sizeForPct(pct);
-      // a window size only means anything with smart sizing, and xfreerdp
-      // refuses smart sizing together with dynamic resolution
+      current.width = w;
+      current.height = h;
+      // a size only takes effect with smart sizing, and xfreerdp refuses
+      // smart sizing together with dynamic resolution
       current.smartSizing = true;
       current.dynamicResolution = false;
     }
     renderForm();
     updatePreview();
   };
+
   const note = document.createElement("span");
   note.className = "hint";
   note.textContent = `This screen is ${sw}×${sh}.`;

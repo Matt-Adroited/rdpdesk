@@ -208,6 +208,90 @@ fn log_note(app: AppHandle, level: String, message: String) {
     log_event(&app, &level, &message);
 }
 
+/// Resize a session window once the window manager has mapped it.
+///
+/// Servers that mirror a physical monitor (GNOME screen sharing) ignore the
+/// desktop size we ask for with /size, so the window opens at the remote
+/// resolution no matter what the profile says. Resizing it ourselves is the
+/// only way to honour the requested size there; with smart sizing enabled
+/// FreeRDP scales the desktop into whatever size the window ends up.
+#[cfg(target_os = "linux")]
+fn resize_session_window(app: AppHandle, pid: u32, want: (u32, u32), name: String) {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{AtomEnum, ConfigureWindowAux, ConnectionExt, Window};
+
+    std::thread::spawn(move || {
+        let (conn, screen_num) = match x11rb::connect(None) {
+            Ok(c) => c,
+            Err(e) => {
+                log_event(&app, "WARN", &format!(
+                    "Cannot size \"{name}\" to {}x{}: no X11 connection ({e})", want.0, want.1
+                ));
+                return;
+            }
+        };
+        let root = conn.setup().roots[screen_num].root;
+        let atom = |n: &[u8]| -> Option<u32> {
+            conn.intern_atom(false, n).ok()?.reply().ok().map(|r| r.atom)
+        };
+        let (Some(client_list), Some(wm_pid)) = (atom(b"_NET_CLIENT_LIST"), atom(b"_NET_WM_PID"))
+        else {
+            log_event(&app, "WARN", "Cannot size session window: EWMH atoms unavailable");
+            return;
+        };
+
+        // the window only appears once the RDP connection is up, which can take
+        // a while behind a password prompt or a slow link
+        for _ in 0..60 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let Some(win) = managed_windows(&conn, root, client_list)
+                .into_iter()
+                .find(|w| window_pid(&conn, *w, wm_pid) == Some(pid))
+            else {
+                continue;
+            };
+            let aux = ConfigureWindowAux::new().width(want.0).height(want.1);
+            let ok = conn
+                .configure_window(win, &aux)
+                .map(|c| c.check().is_ok())
+                .unwrap_or(false);
+            let _ = conn.flush();
+            if ok {
+                log_event(&app, "INFO", &format!(
+                    "Sized \"{name}\" window to {}x{}", want.0, want.1
+                ));
+            } else {
+                log_event(&app, "WARN", &format!(
+                    "Window manager refused to size \"{name}\" to {}x{}", want.0, want.1
+                ));
+            }
+            return;
+        }
+        log_event(&app, "WARN", &format!(
+            "Gave up waiting for a \"{name}\" window to size to {}x{}", want.0, want.1
+        ));
+
+        fn managed_windows(
+            conn: &impl Connection, root: Window, client_list: u32,
+        ) -> Vec<Window> {
+            conn.get_property(false, root, client_list, AtomEnum::WINDOW, 0, u32::MAX)
+                .ok()
+                .and_then(|c| c.reply().ok())
+                .and_then(|r| r.value32().map(|v| v.collect()))
+                .unwrap_or_default()
+        }
+
+        fn window_pid(conn: &impl Connection, win: Window, wm_pid: u32) -> Option<u32> {
+            conn.get_property(false, win, wm_pid, AtomEnum::CARDINAL, 0, 1)
+                .ok()?
+                .reply()
+                .ok()?
+                .value32()?
+                .next()
+        }
+    });
+}
+
 /// Keep only the newest 30 xfreerdp session logs (never touching the logs of
 /// sessions still running).
 fn prune_session_logs(dir: &std::path::Path, keep: &[PathBuf]) {
@@ -425,6 +509,18 @@ fn spawn_session_inner(app: &AppHandle, id: &str, password: Option<String>) -> R
         child.id(),
         shell_words::join(&masked)
     ));
+
+    // a requested size only sticks on servers that let the client choose it;
+    // elsewhere we size the window once it appears
+    #[cfg(target_os = "linux")]
+    if profile.smart_sizing && !profile.fullscreen && profile.width > 0 && profile.height > 0 {
+        resize_session_window(
+            app.clone(),
+            child.id(),
+            (profile.width, profile.height),
+            profile.name.clone(),
+        );
+    }
 
     let entry = SessionEntry {
         child,
