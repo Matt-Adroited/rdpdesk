@@ -20,16 +20,19 @@ const TABS = [
     fields: [
       { key: "fullscreen", label: "Fullscreen (/f)", type: "check" },
       { key: "multimon", label: "Use all monitors (/multimon)", type: "check" },
+      { key: "windowSize", label: "Requested size", type: "sizepreset",
+        hint: "Fills in width/height below and turns on smart sizing. Windows hosts honour the request; a server mirroring a physical monitor keeps its own resolution, and smart sizing then lets you drag the window to any size with the desktop scaled to fit." },
       { key: "width", label: "Width (0 = default)", type: "number", min: 0, max: 8192,
-        hint: "With smart sizing this sizes the local window; otherwise it requests that desktop size." },
+        hint: "Desktop size requested from the server, not a local window size." },
       { key: "height", label: "Height (0 = default)", type: "number", min: 0, max: 8192 },
       { key: "dynamicResolution", label: "Dynamic resolution (resize with window)", type: "check",
         hint: "Server-side resize. Ignored when smart sizing is on — they cannot be combined." },
       { key: "smartSizing", label: "Smart sizing (scale to window)", type: "check",
         hint: "Scales a fixed remote desktop into a freely resizable window. Use for servers that cannot resize, e.g. GNOME mirroring a physical monitor." },
       { key: "floatbar", label: "Session toolbar (hover tab at top of RDP window)", type: "check" },
-      { key: "scale", label: "Desktop scale", type: "select",
-        options: [["0", "Default"], ["100", "100 %"], ["140", "140 %"], ["180", "180 %"]] },
+      { key: "scale", label: "Desktop scale (/scale)", type: "select",
+        options: [["0", "Default"], ["100", "100 %"], ["140", "140 %"], ["180", "180 %"]],
+        hint: "The protocol allows only these three values — 70/80/90 make xfreerdp refuse to start. Windows honours it; GNOME ignores it. To shrink a GNOME desktop, lower its display scale in the remote Settings instead." },
       { key: "bpp", label: "Color depth", type: "select",
         options: [["0", "Default"], ["32", "32 bpp"], ["24", "24 bpp"], ["16", "16 bpp"], ["15", "15 bpp"], ["8", "8 bpp"]] },
     ],
@@ -284,6 +287,8 @@ function buildField(f) {
     if (f.ph) ta.placeholder = f.ph;
     ta.oninput = () => { current[f.key] = ta.value; updatePreview(); };
     wrap.appendChild(ta);
+  } else if (f.type === "sizepreset") {
+    wrap.appendChild(buildSizePreset());
   } else if (f.type === "drives") {
     wrap.appendChild(buildDrivesEditor());
   } else {
@@ -307,6 +312,80 @@ function buildField(f) {
     wrap.appendChild(hint);
   }
   return wrap;
+}
+
+// Percentage presets for the desktop size requested from the server, as a
+// fraction of this screen. xfreerdp's /scale only accepts 100/140/180, so
+// percentages have to come from the requested size instead.
+const SIZE_PCTS = [90, 80, 70, 60, 50];
+
+function screenPixels() {
+  const dpr = window.devicePixelRatio || 1;
+  return [Math.round(window.screen.width * dpr), Math.round(window.screen.height * dpr)];
+}
+
+function sizeForPct(pct) {
+  const [sw, sh] = screenPixels();
+  // keep even numbers — odd dimensions upset some codecs
+  return [Math.floor((sw * pct) / 200) * 2, Math.floor((sh * pct) / 200) * 2];
+}
+
+function buildSizePreset() {
+  const sel = document.createElement("select");
+  const [sw, sh] = screenPixels();
+  const opts = [["", "Remote resolution (no scaling)"]];
+  for (const pct of SIZE_PCTS) {
+    const [w, h] = sizeForPct(pct);
+    opts.push([String(pct), `${pct} % of screen — ${w}×${h}`]);
+  }
+
+  // reflect whatever width/height are currently set
+  let selected = "";
+  if (current.width > 0 && current.height > 0) {
+    const match = SIZE_PCTS.find((pct) => {
+      const [w] = sizeForPct(pct);
+      return Math.abs(w - current.width) <= 2;
+    });
+    if (match) {
+      selected = String(match);
+    } else {
+      selected = "custom";
+      opts.push(["custom", `Custom — ${current.width}×${current.height}`]);
+    }
+  }
+
+  for (const [val, text] of opts) {
+    const o = document.createElement("option");
+    o.value = val;
+    o.textContent = text;
+    sel.appendChild(o);
+  }
+  sel.value = selected;
+  sel.onchange = () => {
+    if (sel.value === "custom") return;
+    const pct = Number(sel.value || 0);
+    if (!pct) {
+      current.width = 0;
+      current.height = 0;
+    } else {
+      [current.width, current.height] = sizeForPct(pct);
+      // a window size only means anything with smart sizing, and xfreerdp
+      // refuses smart sizing together with dynamic resolution
+      current.smartSizing = true;
+      current.dynamicResolution = false;
+    }
+    renderForm();
+    updatePreview();
+  };
+  const note = document.createElement("span");
+  note.className = "hint";
+  note.textContent = `This screen is ${sw}×${sh}.`;
+  const box = document.createElement("div");
+  box.style.display = "flex";
+  box.style.flexDirection = "column";
+  box.style.gap = "5px";
+  box.append(sel, note);
+  return box;
 }
 
 function buildDrivesEditor() {
