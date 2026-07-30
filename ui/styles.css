@@ -235,6 +235,16 @@ dialog {
 dialog::backdrop { background: rgba(0,0,0,.55); }
 dialog h3 { font-size: 15px; margin-bottom: 14px; }
 dialog input { width: 100%; }
+#cert-dialog { max-width: 460px; }
+#cert-dialog p { font-size: 13px; line-height: 1.5; }
+#cert-fp {
+  display: block; margin: 10px 0;
+  font-family: ui-monospace, monospace; font-size: 11.5px;
+  background: var(--bg-raised); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 8px 10px;
+  word-break: break-all; user-select: text;
+}
+.cert-warn { color: var(--text-dim); }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 
 #toast {

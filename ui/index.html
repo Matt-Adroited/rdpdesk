@@ -77,6 +77,21 @@
     </form>
   </dialog>
 
+  <dialog id="cert-dialog">
+    <form method="dialog">
+      <h3>⚠ Host key changed</h3>
+      <p id="cert-msg"></p>
+      <code id="cert-fp"></code>
+      <p class="cert-warn">Only accept if you expected this — a reinstalled or
+        reconfigured server, for example. If not, someone could be intercepting
+        the connection.</p>
+      <div class="dlg-actions">
+        <button value="cancel">Cancel</button>
+        <button id="cert-ok" value="ok" class="primary">Accept &amp; reconnect</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="toast" hidden></div>
 
   <script src="app.js"></script>

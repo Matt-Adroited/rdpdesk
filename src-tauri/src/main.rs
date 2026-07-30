@@ -43,11 +43,73 @@ struct RunningSession {
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct FinishedSession {
+    profile_id: String,
     profile_name: String,
     /// exited within seconds of launch — almost certainly a failure
     failed_fast: bool,
     error: String,
     log_path: String,
+    /// set when the failure was a TLS host-key mismatch against a pinned cert
+    cert_change: Option<CertChange>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct CertChange {
+    host: String,
+    fingerprint: String,
+    pem_path: String,
+}
+
+/// FreeRDP aborts with tls_print_certificate_error when the server's key no
+/// longer matches the pin under ~/.config/freerdp/server/. Parse the pin path
+/// and the new fingerprint out of the session log.
+fn detect_cert_change(log_path: &PathBuf) -> Option<CertChange> {
+    let text = fs::read_to_string(log_path).ok()?;
+    let pem_path = text
+        .lines()
+        .find(|l| l.contains("Add correct host key in "))?
+        .split("Add correct host key in ")
+        .nth(1)?
+        .split(" to get rid")
+        .next()?
+        .trim()
+        .to_string();
+    let fingerprint = text
+        .lines()
+        .find(|l| l.contains("fingerprint for the host key sent by the remote host is"))
+        .and_then(|l| l.rsplit(" is ").next())
+        .map(|s| s.trim().trim_end_matches('.').to_string())
+        .unwrap_or_default();
+    // "…/server/192.168.2.69_3389.pem" → "192.168.2.69:3389"
+    let host = PathBuf::from(&pem_path)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .map(|s| match s.rsplit_once('_') {
+            Some((h, p)) => format!("{h}:{p}"),
+            None => s,
+        })
+        .unwrap_or_default();
+    Some(CertChange { host, fingerprint, pem_path })
+}
+
+/// Accept a changed host key by dropping the stale pin; the next connect
+/// re-pins via trust-on-first-use. Only ever deletes FreeRDP .pem pins.
+#[tauri::command]
+fn accept_cert(app: AppHandle, path: String) -> Result<(), String> {
+    let p = PathBuf::from(&path);
+    let is_pin = p.extension().is_some_and(|e| e == "pem")
+        && p.components().any(|c| c.as_os_str() == "freerdp");
+    if !is_pin {
+        return Err(format!("Refusing to delete {path}: not a FreeRDP host pin"));
+    }
+    match fs::remove_file(&p) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => {
+            log_event(&app, "INFO", &format!("Accepted new host key — removed stale pin {path}"));
+            Ok(())
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -134,6 +196,16 @@ fn clear_log(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 fn log_path(app: AppHandle) -> Result<String, String> {
     Ok(app_log_path(&app)?.display().to_string())
+}
+
+/// Let the frontend record its own notes (dialog outcomes, skipped prompts).
+#[tauri::command]
+fn log_note(app: AppHandle, level: String, message: String) {
+    let level = match level.as_str() {
+        "ERROR" | "WARN" => level,
+        _ => "INFO".into(),
+    };
+    log_event(&app, &level, &message);
 }
 
 /// Keep only the newest 30 xfreerdp session logs (never touching the logs of
@@ -382,6 +454,7 @@ fn running_sessions(app: AppHandle, state: State<Sessions>) -> SessionsPoll {
         let dur = fmt_duration(entry.started.elapsed().as_secs());
         let failed_fast = entry.started.elapsed().as_secs() < 10;
         let errs = error_lines(&entry.log_path, 8);
+        let cert_change = if failed_fast { detect_cert_change(&entry.log_path) } else { None };
         if failed_fast || !errs.is_empty() {
             let mut msg = if failed_fast {
                 format!("\"{}\" failed {dur} after launch", entry.profile_name)
@@ -397,11 +470,19 @@ fn running_sessions(app: AppHandle, state: State<Sessions>) -> SessionsPoll {
         } else {
             log_event(&app, "INFO", &format!("Session ended: {} ({dur})", entry.profile_name));
         }
+        if let Some(cc) = &cert_change {
+            log_event(&app, "INFO", &format!(
+                "Host key for {} changed — asking whether to accept {}", cc.host, cc.fingerprint
+            ));
+            show_main_window(&app); // tray launches need the window for the prompt
+        }
         newly_finished.push(FinishedSession {
+            profile_id: entry.profile_id.clone(),
             profile_name: entry.profile_name.clone(),
             failed_fast,
             error: extract_errors(&entry.log_path),
             log_path: entry.log_path.display().to_string(),
+            cert_change,
         });
         false
     });
@@ -494,7 +575,9 @@ fn main() {
             kill_session,
             read_log,
             clear_log,
-            log_path
+            log_path,
+            log_note,
+            accept_cert
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

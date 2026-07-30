@@ -382,6 +382,50 @@ async function duplicateCurrent() {
   toast("Duplicated — save to keep");
 }
 
+// TLS pin mismatch: show the new fingerprint; accepting drops the stale pin
+// (backend accept_cert) and relaunches so trust-on-first-use re-pins it.
+// A fingerprint that fails again after being accepted is not a stale pin —
+// the server hands out more than one cert (e.g. a GNOME Remote Login
+// handover), so asking again would just loop.
+const acceptedCerts = new Set();
+
+function promptCertChange(f) {
+  const dlg = $("cert-dialog");
+  if (dlg.open) return; // one at a time; the log has the rest
+  const key = `${f.certChange.host}|${f.certChange.fingerprint}`;
+  if (acceptedCerts.has(key)) {
+    invoke("log_note", {
+      level: "WARN",
+      message:
+        `Host key for ${f.certChange.host} still rejected after accepting it — ` +
+        "the server presents a different certificate on the redirected connection, " +
+        "so pinning cannot succeed. Set this profile's certificate policy to " +
+        '"Ignore" on the Security tab, or disable the server-side redirection.',
+    });
+    return;
+  }
+  $("cert-msg").textContent =
+    `${f.profileName}: the host key sent by ${f.certChange.host} no longer matches the pinned one. New fingerprint:`;
+  $("cert-fp").textContent = f.certChange.fingerprint || "(fingerprint unavailable — see log)";
+  dlg.onclose = async () => {
+    if (dlg.returnValue !== "ok") {
+      invoke("log_note", {
+        level: "INFO",
+        message: `Declined the new host key for ${f.certChange.host} — pin left in place.`,
+      });
+      return;
+    }
+    try {
+      acceptedCerts.add(key);
+      await invoke("accept_cert", { path: f.certChange.pemPath });
+      launch(f.profileId);
+    } catch (e) {
+      toast(String(e), true);
+    }
+  };
+  dlg.showModal();
+}
+
 function askPassword(title) {
   return new Promise((resolve) => {
     const dlg = $("pw-dialog");
@@ -425,6 +469,7 @@ async function pollRunning() {
     renderRunning();
     renderList();
     for (const f of poll.finished) {
+      if (f.certChange) { promptCertChange(f); continue; }
       // failures are in the log (the backend lights the badge) — no toast
       if (!f.failedFast && !f.error) toast(`Session ended: ${f.profileName}`);
     }
