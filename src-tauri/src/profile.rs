@@ -161,9 +161,13 @@ impl Profile {
         }
 
         // Display
+        // With smart sizing, width/height size the local *window* and the remote
+        // desktop is scaled into it. /size instead asks the server for that
+        // desktop size, which servers mirroring a physical screen just ignore.
+        let scaled_window = self.smart_sizing && !self.fullscreen && self.width > 0 && self.height > 0;
         if self.fullscreen {
             args.push("/f".into());
-        } else if self.width > 0 && self.height > 0 {
+        } else if self.width > 0 && self.height > 0 && !scaled_window {
             args.push(format!("/size:{}x{}", self.width, self.height));
         }
         if self.multimon {
@@ -172,7 +176,11 @@ impl Profile {
         // FreeRDP rejects the two together: scaling a fixed remote desktop and
         // asking the server to resize it are contradictory. Smart sizing wins.
         if self.smart_sizing {
-            args.push("/smart-sizing".into());
+            if scaled_window {
+                args.push(format!("/smart-sizing:{}x{}", self.width, self.height));
+            } else {
+                args.push("/smart-sizing".into());
+            }
             args.push("-dynamic-resolution".into());
         } else {
             flag(&mut args, self.dynamic_resolution, "dynamic-resolution");
@@ -324,6 +332,27 @@ mod tests {
         assert!(args.contains(&"/smart-sizing".to_string()));
         assert!(args.contains(&"-dynamic-resolution".to_string()));
         assert!(!args.contains(&"+dynamic-resolution".to_string()));
+    }
+
+    #[test]
+    fn smart_sizing_with_size_sizes_the_window() {
+        // width/height must size the local window, not request a desktop size
+        let p = Profile {
+            host: "pc1".into(),
+            smart_sizing: true,
+            width: 2560,
+            height: 1440,
+            ..Default::default()
+        };
+        let args = p.build_args(None, false).unwrap();
+        assert!(args.contains(&"/smart-sizing:2560x1440".to_string()));
+        assert!(!args.iter().any(|a| a.starts_with("/size")));
+
+        // fullscreen still wins, and plain /size applies without smart sizing
+        let fs = Profile { fullscreen: true, ..p.clone() };
+        assert!(fs.build_args(None, false).unwrap().contains(&"/f".to_string()));
+        let plain = Profile { smart_sizing: false, ..p.clone() };
+        assert!(plain.build_args(None, false).unwrap().contains(&"/size:2560x1440".to_string()));
     }
 
     #[test]
