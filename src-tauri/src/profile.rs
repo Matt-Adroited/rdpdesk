@@ -169,10 +169,14 @@ impl Profile {
         if self.multimon {
             args.push("/multimon".into());
         }
+        // FreeRDP rejects the two together: scaling a fixed remote desktop and
+        // asking the server to resize it are contradictory. Smart sizing wins.
         if self.smart_sizing {
             args.push("/smart-sizing".into());
+            args.push("-dynamic-resolution".into());
+        } else {
+            flag(&mut args, self.dynamic_resolution, "dynamic-resolution");
         }
-        flag(&mut args, self.dynamic_resolution, "dynamic-resolution");
         if self.scale > 0 {
             args.push(format!("/scale:{}", self.scale));
         }
@@ -305,6 +309,21 @@ mod tests {
         let masked = p.build_args(None, true).unwrap().join(" ");
         assert!(!masked.contains("secret") && !masked.contains("gwpass"));
         assert!(masked.contains("/p:****"));
+    }
+
+    #[test]
+    fn smart_sizing_overrides_dynamic_resolution() {
+        // both checked in the form: xfreerdp refuses the combination
+        let p = Profile {
+            host: "pc1".into(),
+            smart_sizing: true,
+            dynamic_resolution: true,
+            ..Default::default()
+        };
+        let args = p.build_args(None, false).unwrap();
+        assert!(args.contains(&"/smart-sizing".to_string()));
+        assert!(args.contains(&"-dynamic-resolution".to_string()));
+        assert!(!args.contains(&"+dynamic-resolution".to_string()));
     }
 
     #[test]

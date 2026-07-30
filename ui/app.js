@@ -22,8 +22,10 @@ const TABS = [
       { key: "multimon", label: "Use all monitors (/multimon)", type: "check" },
       { key: "width", label: "Width (0 = default)", type: "number", min: 0, max: 8192 },
       { key: "height", label: "Height (0 = default)", type: "number", min: 0, max: 8192 },
-      { key: "dynamicResolution", label: "Dynamic resolution (resize with window)", type: "check" },
-      { key: "smartSizing", label: "Smart sizing (scale to window)", type: "check" },
+      { key: "dynamicResolution", label: "Dynamic resolution (resize with window)", type: "check",
+        hint: "Server-side resize. Ignored when smart sizing is on — they cannot be combined." },
+      { key: "smartSizing", label: "Smart sizing (scale to window)", type: "check",
+        hint: "Scales a fixed remote desktop into the window. Use for servers that cannot resize." },
       { key: "floatbar", label: "Session toolbar (hover tab at top of RDP window)", type: "check" },
       { key: "scale", label: "Desktop scale", type: "select",
         options: [["0", "Default"], ["100", "100 %"], ["140", "140 %"], ["180", "180 %"]] },
@@ -247,6 +249,12 @@ function buildField(f) {
     label.htmlFor = input.id;
     label.textContent = f.label;
     wrap.append(input, label);
+    if (f.hint) {
+      const hint = document.createElement("span");
+      hint.className = "hint";
+      hint.textContent = f.hint;
+      wrap.appendChild(hint);
+    }
     return wrap;
   }
 
