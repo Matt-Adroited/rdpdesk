@@ -29,6 +29,8 @@ const TABS = [
         hint: "The server follows the window size. Ignored when scaling is on." },
       { key: "smartSizing", label: "Scale the desktop to the window", type: "check",
         hint: "For servers that hold a fixed resolution, like GNOME mirroring a monitor. Cannot be combined with the option above." },
+      { key: "hideFromTaskbar", label: "Keep out of the taskbar", type: "check",
+        hint: "The session window stays off the taskbar; raise it by clicking it under Sessions instead. Ignored for fullscreen sessions." },
       { key: "floatbar", label: "Show the session toolbar", type: "check",
         hint: "A hover tab at the top of the session window: pin, minimise, fullscreen, disconnect." },
       { key: "scale", label: "Desktop scale", type: "select",
@@ -101,6 +103,7 @@ const DEFAULT_PROFILE = {
   host: "", port: 3389, username: "", domain: "", password: "", adminConsole: false,
   fullscreen: false, multimon: false, width: 0, height: 0,
   smartSizing: false, dynamicResolution: true, scale: 0, bpp: 0, floatbar: false,
+  hideFromTaskbar: false,
   sound: true, microphone: false, clipboard: true, printers: false,
   smartcard: false, homeDrive: false, drives: [],
   networkType: "auto", gfx: "", compression: true, fonts: true,
@@ -232,9 +235,14 @@ function renderRunning() {
     const row = document.createElement("div");
     row.className = "session";
 
-    const name = document.createElement("span");
+    const name = document.createElement("button");
+    name.type = "button";
     name.className = "session-name";
     name.textContent = r.profileName;
+    name.title = r.hasWindow ? "Bring this session to the front" : "Waiting for the session window";
+    name.disabled = !r.hasWindow;
+    name.onclick = () => invoke("focus_session", { sessionId: r.sessionId })
+      .catch((e) => toast(String(e), true));
 
     const time = document.createElement("span");
     time.className = "session-time";

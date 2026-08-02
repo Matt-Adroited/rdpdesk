@@ -44,6 +44,12 @@ cargo tauri build    # produces deb/rpm/AppImage bundles
   manager maps it and sizes it to match, with the desktop scaled into it.
   *Dynamic resolution* is the alternative — it asks the server to resize
   instead, and xfreerdp refuses to combine the two.
+- **Sessions live in the sidebar**: running sessions are listed under
+  *Sessions* with their uptime; clicking one brings its window to the front,
+  and the power icon disconnects it. With *Keep out of the taskbar* on the
+  Display tab, the session window is hidden from the taskbar and pager
+  (`_NET_WM_STATE_SKIP_TASKBAR`), so RDPDesk's list is the only place it is
+  tracked. Fullscreen sessions keep their taskbar entry regardless.
 - **Log**: the *☰ Log* button at the bottom of the sidebar opens a persistent
   application log — every launch (command shown with masked password), session
   end, and failure including the xfreerdp error lines. Failures don't toast —

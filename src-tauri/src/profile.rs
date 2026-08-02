@@ -41,6 +41,9 @@ pub struct Profile {
     /// Hover toolbar at the top edge of the session window (pin, minimize,
     /// fullscreen toggle, disconnect).
     pub floatbar: bool,
+    /// Keep the session window out of the taskbar; RDPDesk's sessions list
+    /// stands in for it. Not an xfreerdp option — applied to the window.
+    pub hide_from_taskbar: bool,
 
     // Audio & devices
     pub sound: bool,
@@ -98,6 +101,7 @@ impl Default for Profile {
             scale: 0,
             bpp: 0,
             floatbar: false,
+            hide_from_taskbar: false,
             sound: true,
             microphone: false,
             clipboard: true,

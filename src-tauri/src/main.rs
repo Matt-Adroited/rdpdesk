@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
@@ -22,6 +22,8 @@ struct SessionEntry {
     started: Instant,
     started_secs: u64,
     log_path: PathBuf,
+    /// X11 id of the session window, filled in once the WM maps it
+    xwindow: Arc<Mutex<Option<u32>>>,
 }
 
 #[derive(Default)]
@@ -38,6 +40,8 @@ struct RunningSession {
     profile_name: String,
     started_secs: u64,
     pid: u32,
+    /// whether the session window can be raised from here
+    has_window: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -208,25 +212,33 @@ fn log_note(app: AppHandle, level: String, message: String) {
     log_event(&app, &level, &message);
 }
 
-/// Resize a session window once the window manager has mapped it.
+/// Take charge of a session window once the window manager has mapped it:
+/// size it, optionally keep it out of the taskbar, and remember its id so it
+/// can be raised from the sessions list.
 ///
-/// Servers that mirror a physical monitor (GNOME screen sharing) ignore the
-/// desktop size we ask for with /size, so the window opens at the remote
-/// resolution no matter what the profile says. Resizing it ourselves is the
-/// only way to honour the requested size there; with smart sizing enabled
-/// FreeRDP scales the desktop into whatever size the window ends up.
+/// Sizing matters because servers that mirror a physical monitor (GNOME screen
+/// sharing) ignore the desktop size we ask for with /size, so the window opens
+/// at the remote resolution regardless. With smart sizing on, FreeRDP scales
+/// the desktop into whatever size the window ends up.
 #[cfg(target_os = "linux")]
-fn resize_session_window(app: AppHandle, pid: u32, want: (u32, u32), name: String) {
+fn manage_session_window(
+    app: AppHandle,
+    pid: u32,
+    want: Option<(u32, u32)>,
+    skip_taskbar: bool,
+    slot: Arc<Mutex<Option<u32>>>,
+    name: String,
+) {
     use x11rb::connection::Connection;
-    use x11rb::protocol::xproto::{AtomEnum, ConfigureWindowAux, ConnectionExt, Window};
+    use x11rb::protocol::xproto::{
+        AtomEnum, ClientMessageEvent, ConfigureWindowAux, ConnectionExt, EventMask, Window,
+    };
 
     std::thread::spawn(move || {
         let (conn, screen_num) = match x11rb::connect(None) {
             Ok(c) => c,
             Err(e) => {
-                log_event(&app, "WARN", &format!(
-                    "Cannot size \"{name}\" to {}x{}: no X11 connection ({e})", want.0, want.1
-                ));
+                log_event(&app, "WARN", &format!("No X11 connection for \"{name}\": {e}"));
                 return;
             }
         };
@@ -236,7 +248,7 @@ fn resize_session_window(app: AppHandle, pid: u32, want: (u32, u32), name: Strin
         };
         let (Some(client_list), Some(wm_pid)) = (atom(b"_NET_CLIENT_LIST"), atom(b"_NET_WM_PID"))
         else {
-            log_event(&app, "WARN", "Cannot size session window: EWMH atoms unavailable");
+            log_event(&app, "WARN", "Session window unavailable: no EWMH support");
             return;
         };
 
@@ -250,26 +262,67 @@ fn resize_session_window(app: AppHandle, pid: u32, want: (u32, u32), name: Strin
             else {
                 continue;
             };
-            let aux = ConfigureWindowAux::new().width(want.0).height(want.1);
-            let ok = conn
-                .configure_window(win, &aux)
-                .map(|c| c.check().is_ok())
-                .unwrap_or(false);
-            let _ = conn.flush();
-            if ok {
-                log_event(&app, "INFO", &format!(
-                    "Sized \"{name}\" window to {}x{}", want.0, want.1
-                ));
-            } else {
-                log_event(&app, "WARN", &format!(
-                    "Window manager refused to size \"{name}\" to {}x{}", want.0, want.1
+            *slot.lock().unwrap() = Some(win);
+
+            if let Some((w, h)) = want {
+                let aux = ConfigureWindowAux::new().width(w).height(h);
+                let ok = conn
+                    .configure_window(win, &aux)
+                    .map(|c| c.check().is_ok())
+                    .unwrap_or(false);
+                if ok {
+                    log_event(&app, "INFO", &format!("Sized \"{name}\" window to {w}x{h}"));
+                } else {
+                    log_event(&app, "WARN", &format!(
+                        "Window manager refused to size \"{name}\" to {w}x{h}"
+                    ));
+                }
+            }
+
+            if skip_taskbar {
+                // _NET_WM_STATE_ADD both skip hints, then read the state back:
+                // a window manager can ignore the request, and the source
+                // indication it accepts varies, so try each and verify.
+                let hints = (
+                    atom(b"_NET_WM_STATE"),
+                    atom(b"_NET_WM_STATE_SKIP_TASKBAR"),
+                    atom(b"_NET_WM_STATE_SKIP_PAGER"),
+                );
+                let mut applied = false;
+                if let (Some(state), Some(skip_tb), Some(skip_pg)) = hints {
+                    for source in [1u32, 2, 0] {
+                        let ev = ClientMessageEvent::new(
+                            32, win, state, [1, skip_tb, skip_pg, source, 0],
+                        );
+                        let _ = conn.send_event(
+                            false,
+                            root,
+                            EventMask::SUBSTRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_REDIRECT,
+                            ev,
+                        );
+                        let _ = conn.flush();
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                        applied = conn
+                            .get_property(false, win, state, AtomEnum::ATOM, 0, 16)
+                            .ok()
+                            .and_then(|c| c.reply().ok())
+                            .and_then(|r| r.value32().map(|mut v| v.any(|a| a == skip_tb)))
+                            .unwrap_or(false);
+                        if applied {
+                            break;
+                        }
+                    }
+                }
+                log_event(&app, if applied { "INFO" } else { "WARN" }, &format!(
+                    "{} \"{name}\" out of the taskbar",
+                    if applied { "Kept" } else { "Could not keep" }
                 ));
             }
+
+            let _ = conn.flush();
             return;
         }
-        log_event(&app, "WARN", &format!(
-            "Gave up waiting for a \"{name}\" window to size to {}x{}", want.0, want.1
-        ));
+        log_event(&app, "WARN", &format!("Never found a window for \"{name}\""));
 
         fn managed_windows(
             conn: &impl Connection, root: Window, client_list: u32,
@@ -290,6 +343,57 @@ fn resize_session_window(app: AppHandle, pid: u32, want: (u32, u32), name: Strin
                 .next()
         }
     });
+}
+
+/// Bring a session window to the front — the sessions list stands in for the
+/// taskbar entry we hid.
+#[cfg(target_os = "linux")]
+fn x11_raise(win: u32) -> Result<(), String> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{
+        ClientMessageEvent, ConfigureWindowAux, ConnectionExt, EventMask, StackMode,
+    };
+
+    let (conn, screen_num) = x11rb::connect(None).map_err(|e| e.to_string())?;
+    let root = conn.setup().roots[screen_num].root;
+    let active = conn
+        .intern_atom(false, b"_NET_ACTIVE_WINDOW")
+        .map_err(|e| e.to_string())?
+        .reply()
+        .map_err(|e| e.to_string())?
+        .atom;
+
+    // source indication 2 = pager, which window managers honour without
+    // focus-stealing prevention getting in the way
+    let ev = ClientMessageEvent::new(32, win, active, [2, 0, 0, 0, 0]);
+    conn.send_event(
+        false,
+        root,
+        EventMask::SUBSTRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_REDIRECT,
+        ev,
+    )
+    .map_err(|e| e.to_string())?;
+    let _ = conn.configure_window(win, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE));
+    conn.flush().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn focus_session(state: State<Sessions>, session_id: String) -> Result<(), String> {
+    let win = state
+        .running
+        .lock()
+        .unwrap()
+        .get(&session_id)
+        .and_then(|e| *e.xwindow.lock().unwrap())
+        .ok_or("That session has no window yet")?;
+    #[cfg(target_os = "linux")]
+    return x11_raise(win);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = win;
+        Err("Raising windows is only supported on Linux".into())
+    }
 }
 
 /// Keep only the newest 30 xfreerdp session logs (never touching the logs of
@@ -510,20 +614,32 @@ fn spawn_session_inner(app: &AppHandle, id: &str, password: Option<String>) -> R
         shell_words::join(&masked)
     ));
 
+    let xwindow: Arc<Mutex<Option<u32>>> = Arc::new(Mutex::new(None));
+
     // a requested size only sticks on servers that let the client choose it;
     // elsewhere we size the window once it appears
     #[cfg(target_os = "linux")]
-    if profile.smart_sizing && !profile.fullscreen && profile.width > 0 && profile.height > 0 {
-        resize_session_window(
+    {
+        let want = (profile.smart_sizing
+            && !profile.fullscreen
+            && profile.width > 0
+            && profile.height > 0)
+            .then_some((profile.width, profile.height));
+        // always runs: even with nothing to change we want the window id so the
+        // session can be raised from the sessions list
+        manage_session_window(
             app.clone(),
             child.id(),
-            (profile.width, profile.height),
+            want,
+            profile.hide_from_taskbar && !profile.fullscreen,
+            Arc::clone(&xwindow),
             profile.name.clone(),
         );
     }
 
     let entry = SessionEntry {
         child,
+        xwindow,
         profile_id: profile.id.clone(),
         profile_name: profile.name.clone(),
         started: Instant::now(),
@@ -590,6 +706,7 @@ fn running_sessions(app: AppHandle, state: State<Sessions>) -> SessionsPoll {
             profile_name: e.profile_name.clone(),
             started_secs: e.started_secs,
             pid: e.child.id(),
+            has_window: e.xwindow.lock().unwrap().is_some(),
         })
         .collect();
     drop(map);
@@ -673,7 +790,8 @@ fn main() {
             clear_log,
             log_path,
             log_note,
-            accept_cert
+            accept_cert,
+            focus_session
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
