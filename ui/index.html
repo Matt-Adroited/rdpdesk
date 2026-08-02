@@ -7,61 +7,119 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+    <symbol id="i-connect" viewBox="0 0 24 24"><path d="M8 5.5l10 6.5-10 6.5z"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 4v8"/><path d="M17.5 7a7.5 7.5 0 1 1-11 0"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 7V5h4v2M6 7l1 13h10l1-13"/></symbol>
+    <symbol id="i-duplicate" viewBox="0 0 24 24"><rect x="4" y="4" width="11" height="11" rx="2"/><path d="M9 20h9a2 2 0 0 0 2-2V9"/></symbol>
+    <symbol id="i-log" viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h8"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5l7 3v5c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9v-5z"/><path d="M12 9v4M12 16h.01"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h3.5l2 2.5H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 5h11l3 3v11H5z"/><path d="M9 5v5h6V5M9 19v-5h6v5"/></symbol>
+  </svg>
+
   <div id="app">
     <aside id="sidebar">
-      <div class="side-head">
-        <span class="logo">⬢</span>
+      <header class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
         <h1>RDPDesk</h1>
+        <button id="btn-new" class="icon-btn" title="New connection" aria-label="New connection">
+          <svg class="ic"><use href="#i-plus"/></svg>
+        </button>
+      </header>
+
+      <div class="search">
+        <svg class="ic search-ic" aria-hidden="true"><use href="#i-search"/></svg>
+        <input id="search" type="search" placeholder="Search" aria-label="Search connections" />
       </div>
-      <div class="side-tools">
-        <input id="search" type="search" placeholder="Search profiles…" />
-        <button id="btn-new" class="primary" title="New profile">＋</button>
-      </div>
-      <nav id="profile-list"></nav>
-      <div id="running-panel">
-        <h2>Active sessions</h2>
-        <div id="running-list"><p class="empty">None</p></div>
-      </div>
-      <div class="side-foot">
-        <button id="btn-log">☰ Log <span id="log-badge" class="badge" hidden></span></button>
-      </div>
+
+      <nav id="profile-list" aria-label="Connections"></nav>
+
+      <section id="sessions" aria-label="Live sessions">
+        <div class="rail-head">
+          <span class="micro">Sessions</span>
+          <span id="session-count" class="micro count">0</span>
+        </div>
+        <div id="running-list"></div>
+      </section>
+
+      <footer class="rail-foot">
+        <button id="btn-log" class="ghost-btn">
+          <svg class="ic"><use href="#i-log"/></svg>
+          <span>Log</span>
+          <span id="log-badge" class="badge" hidden aria-label="New errors"></span>
+        </button>
+      </footer>
     </aside>
 
     <main id="main">
       <div id="placeholder">
-        <div class="ph-icon">🖥️</div>
-        <p>Select a profile or create a new one.</p>
+        <div class="ph-inner">
+          <p class="ph-title">No connection selected</p>
+          <p class="ph-sub">Pick one from the list, or create a connection to get started.</p>
+          <button id="ph-new" class="btn primary">
+            <svg class="ic"><use href="#i-plus"/></svg><span>New connection</span>
+          </button>
+        </div>
       </div>
 
       <div id="editor" hidden>
         <header id="editor-head">
-          <input id="f-name" type="text" placeholder="Profile name" />
+          <div class="ident">
+            <input id="f-name" type="text" placeholder="Name this connection" aria-label="Connection name" />
+            <div class="ident-meta">
+              <span id="meta-target" class="mono"></span>
+              <span id="live-chip" class="live-chip" hidden title="A session is running">
+                <span class="pip"></span>Connected<span class="mono" id="live-uptime"></span>
+              </span>
+            </div>
+          </div>
           <div class="head-actions">
-            <button id="btn-launch" class="primary">▶ Launch</button>
-            <button id="btn-save">Save</button>
-            <button id="btn-duplicate">Duplicate</button>
-            <button id="btn-delete" class="danger">Delete</button>
+            <button id="btn-save" class="btn" title="Save (Ctrl+S)">
+              <svg class="ic"><use href="#i-save"/></svg><span>Save</span>
+            </button>
+            <button id="btn-duplicate" class="btn" title="Duplicate">
+              <svg class="ic"><use href="#i-duplicate"/></svg>
+            </button>
+            <button id="btn-delete" class="btn danger" title="Delete">
+              <svg class="ic"><use href="#i-trash"/></svg>
+            </button>
+            <button id="btn-launch" class="btn primary">
+              <svg class="ic"><use href="#i-connect"/></svg><span>Connect</span>
+            </button>
           </div>
         </header>
 
-        <nav id="tabs"></nav>
+        <nav id="tabs" role="tablist"></nav>
         <section id="form"></section>
 
         <footer id="cmd-preview">
-          <span class="cmd-label">command</span>
-          <code id="cmd-text"></code>
+          <span class="micro">Command</span>
+          <code id="cmd-text" class="mono"></code>
+          <button id="cmd-copy" class="icon-btn" title="Copy command" aria-label="Copy command">
+            <svg class="ic"><use href="#i-copy"/></svg>
+          </button>
         </footer>
       </div>
 
       <div id="logview" hidden>
         <header id="log-head">
-          <h2>Log</h2>
-          <input id="log-filter" type="search" placeholder="Filter…" />
-          <button id="log-copy" class="small">Copy</button>
-          <button id="log-clear" class="small">Clear</button>
-          <button id="log-close" class="small" title="Close">✕</button>
+          <h2 id="log-title">Log</h2>
+          <div class="search log-search">
+            <svg class="ic search-ic" aria-hidden="true"><use href="#i-search"/></svg>
+            <input id="log-filter" type="search" placeholder="Filter" aria-label="Filter log" />
+          </div>
+          <button id="log-copy" class="btn"><svg class="ic"><use href="#i-copy"/></svg><span>Copy</span></button>
+          <button id="log-clear" class="btn"><span>Clear</span></button>
+          <button id="log-close" class="icon-btn" title="Close log" aria-label="Close log">
+            <svg class="ic"><use href="#i-close"/></svg>
+          </button>
         </header>
-        <pre id="log-body"></pre>
+        <div id="log-body"></div>
       </div>
     </main>
   </div>
@@ -71,23 +129,33 @@
       <h3 id="pw-title">Password required</h3>
       <input id="pw-input" type="password" placeholder="Password" autocomplete="off" />
       <div class="dlg-actions">
-        <button value="cancel">Cancel</button>
-        <button id="pw-ok" value="ok" class="primary">Connect</button>
+        <button value="cancel" class="btn">Cancel</button>
+        <button id="pw-ok" value="ok" class="btn primary">Connect</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="del-dialog">
+    <form method="dialog">
+      <h3><svg class="ic danger-ic"><use href="#i-trash"/></svg>Delete this connection?</h3>
+      <p id="del-msg"></p>
+      <div class="dlg-actions">
+        <button value="cancel" class="btn">Keep it</button>
+        <button id="del-ok" value="ok" class="btn destructive">Delete</button>
       </div>
     </form>
   </dialog>
 
   <dialog id="cert-dialog">
     <form method="dialog">
-      <h3>⚠ Host key changed</h3>
+      <h3><svg class="ic warn-ic"><use href="#i-shield"/></svg>Host key changed</h3>
       <p id="cert-msg"></p>
-      <code id="cert-fp"></code>
-      <p class="cert-warn">Only accept if you expected this — a reinstalled or
-        reconfigured server, for example. If not, someone could be intercepting
-        the connection.</p>
+      <code id="cert-fp" class="mono"></code>
+      <p class="cert-warn">Accept only if you expected this — a rebuilt or reconfigured
+        server, for example. Otherwise someone may be intercepting the connection.</p>
       <div class="dlg-actions">
-        <button value="cancel">Cancel</button>
-        <button id="cert-ok" value="ok" class="primary">Accept &amp; reconnect</button>
+        <button value="cancel" class="btn">Cancel</button>
+        <button id="cert-ok" value="ok" class="btn primary">Accept and reconnect</button>
       </div>
     </form>
   </dialog>

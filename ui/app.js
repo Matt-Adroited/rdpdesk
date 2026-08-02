@@ -5,34 +5,35 @@ const TABS = [
   {
     id: "connection", label: "Connection",
     fields: [
-      { key: "host", label: "Host / address", type: "text", ph: "server.example.com" },
+      { key: "host", label: "Host", type: "text", ph: "server.example.com" },
       { key: "port", label: "Port", type: "number", min: 1, max: 65535 },
       { key: "username", label: "Username", type: "text" },
       { key: "domain", label: "Domain", type: "text" },
       { key: "password", label: "Password", type: "password",
-        hint: "Stored in plain text in profiles.json — leave empty to be asked at launch." },
-      { key: "group", label: "Group (folder in sidebar)", type: "text", ph: "e.g. Work" },
-      { key: "adminConsole", label: "Admin / console session (/admin)", type: "check" },
+        hint: "Stored in plain text. Leave empty to be asked when connecting." },
+      { key: "group", label: "Group", type: "text", ph: "e.g. Work",
+        hint: "Sorts the connection into a folder in the sidebar." },
+      { key: "adminConsole", label: "Connect to the console session", type: "check" },
     ],
   },
   {
     id: "display", label: "Display",
     fields: [
-      { key: "fullscreen", label: "Fullscreen (/f)", type: "check" },
-      { key: "multimon", label: "Use all monitors (/multimon)", type: "check" },
+      { key: "fullscreen", label: "Open fullscreen", type: "check" },
+      { key: "multimon", label: "Use all monitors", type: "check" },
       { key: "windowSize", label: "Size / resolution", type: "sizepreset",
-        hint: "Fills in width/height below and turns on smart sizing. Hosts that build their own session (Windows, xrdp) open at this resolution; a server mirroring a physical monitor keeps its own, so RDPDesk sizes the window to match once it appears and the desktop is scaled into it." },
-      { key: "width", label: "Width (0 = default)", type: "number", min: 0, max: 8192,
-        hint: "Desktop size requested from the server, not a local window size." },
-      { key: "height", label: "Height (0 = default)", type: "number", min: 0, max: 8192 },
-      { key: "dynamicResolution", label: "Dynamic resolution (resize with window)", type: "check",
-        hint: "Server-side resize. Ignored when smart sizing is on — they cannot be combined." },
-      { key: "smartSizing", label: "Smart sizing (scale to window)", type: "check",
-        hint: "Scales a fixed remote desktop into a freely resizable window. Use for servers that cannot resize, e.g. GNOME mirroring a physical monitor." },
-      { key: "floatbar", label: "Session toolbar (hover tab at top of RDP window)", type: "check" },
-      { key: "scale", label: "Desktop scale (/scale)", type: "select",
+        hint: "Asks the server for this size. If it keeps its own resolution instead, RDPDesk sizes the window to match and scales the desktop into it." },
+      { key: "width", label: "Width and height", type: "wh",
+        hint: "Requested from the server. Leave empty to keep the remote resolution." },
+      { key: "dynamicResolution", label: "Resize the desktop with the window", type: "check",
+        hint: "The server follows the window size. Ignored when scaling is on." },
+      { key: "smartSizing", label: "Scale the desktop to the window", type: "check",
+        hint: "For servers that hold a fixed resolution, like GNOME mirroring a monitor. Cannot be combined with the option above." },
+      { key: "floatbar", label: "Show the session toolbar", type: "check",
+        hint: "A hover tab at the top of the session window: pin, minimise, fullscreen, disconnect." },
+      { key: "scale", label: "Desktop scale", type: "select",
         options: [["0", "Default"], ["100", "100 %"], ["140", "140 %"], ["180", "180 %"]],
-        hint: "The protocol allows only these three values — 70/80/90 make xfreerdp refuse to start. Windows honours it; GNOME ignores it. To shrink a GNOME desktop, lower its display scale in the remote Settings instead." },
+        hint: "Only these three values are valid. Windows honours them; GNOME ignores them — lower the display scale in the remote Settings instead." },
       { key: "bpp", label: "Color depth", type: "select",
         options: [["0", "Default"], ["32", "32 bpp"], ["24", "24 bpp"], ["16", "16 bpp"], ["15", "15 bpp"], ["8", "8 bpp"]] },
     ],
@@ -40,21 +41,21 @@ const TABS = [
   {
     id: "devices", label: "Audio & Devices",
     fields: [
-      { key: "sound", label: "Play sound locally (/sound)", type: "check" },
+      { key: "sound", label: "Play sound on this computer", type: "check" },
       { key: "microphone", label: "Redirect microphone", type: "check" },
       { key: "clipboard", label: "Share clipboard", type: "check" },
       { key: "printers", label: "Redirect printers", type: "check" },
       { key: "smartcard", label: "Redirect smartcards", type: "check" },
-      { key: "homeDrive", label: "Share home directory (+home-drive)", type: "check" },
-      { key: "drives", label: "Shared folders (/drive:name,path)", type: "drives" },
+      { key: "homeDrive", label: "Share my home folder", type: "check" },
+      { key: "drives", label: "Shared folders", type: "drives" },
     ],
   },
   {
     id: "performance", label: "Performance",
     fields: [
-      { key: "networkType", label: "Connection type (/network)", type: "select",
+      { key: "networkType", label: "Connection type", type: "select",
         options: [["", "Not set"], ["auto", "Auto detect"], ["modem", "Modem"], ["broadband", "Broadband"], ["lan", "LAN"]] },
-      { key: "gfx", label: "Graphics pipeline (/gfx)", type: "select",
+      { key: "gfx", label: "Graphics pipeline", type: "select",
         options: [["", "Default"], ["progressive", "Progressive"], ["RFX", "RemoteFX"], ["AVC420", "H.264 AVC420"], ["AVC444", "H.264 AVC444"]] },
       { key: "compression", label: "Compression", type: "check" },
       { key: "fonts", label: "Font smoothing", type: "check" },
@@ -68,29 +69,29 @@ const TABS = [
   {
     id: "security", label: "Security",
     fields: [
-      { key: "security", label: "Protocol security (/sec)", type: "select",
+      { key: "security", label: "Protocol security", type: "select",
         options: [["", "Negotiate (default)"], ["nla", "NLA"], ["tls", "TLS"], ["rdp", "RDP"], ["ext", "NLA extended"]] },
-      { key: "certPolicy", label: "Certificate policy (/cert)", type: "select",
+      { key: "certPolicy", label: "Certificate policy", type: "select",
         options: [["", "Ask (default)"], ["tofu", "Trust on first use"], ["ignore", "Ignore (insecure)"]] },
     ],
   },
   {
     id: "gateway", label: "Gateway",
     fields: [
-      { key: "gatewayHost", label: "Gateway host", type: "text", ph: "gw.example.com (empty = no gateway)" },
+      { key: "gatewayHost", label: "Gateway host", type: "text", ph: "empty = no gateway" },
       { key: "gatewayPort", label: "Gateway port", type: "number", min: 0, max: 65535 },
       { key: "gatewayUser", label: "Gateway username", type: "text" },
       { key: "gatewayDomain", label: "Gateway domain", type: "text" },
       { key: "gatewayPassword", label: "Gateway password", type: "password",
-        hint: "Stored in plain text in profiles.json." },
+        hint: "Stored in plain text." },
     ],
   },
   {
     id: "advanced", label: "Advanced",
     fields: [
-      { key: "customArgs", label: "Extra xfreerdp arguments (appended verbatim)", type: "textarea",
+      { key: "customArgs", label: "Extra xfreerdp arguments", type: "textarea",
         ph: "/kbd:layout:0x409 +auto-reconnect /timeout:9000",
-        hint: "Anything xfreerdp accepts. Shell-style quoting supported. See `xfreerdp /help`." },
+        hint: "Appended verbatim. Shell-style quoting works. Run xfreerdp /help for the full list." },
     ],
   },
 ];
@@ -119,6 +120,41 @@ let logOpen = false;
 
 const $ = (id) => document.getElementById(id);
 
+/* value fields hold machine data, so they are set in mono; names and group
+   labels are human language and stay in the sans face */
+const MONO_KEYS = new Set([
+  "host", "port", "username", "domain", "width", "height",
+  "gatewayHost", "gatewayPort", "gatewayUser", "gatewayDomain", "customArgs",
+]);
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+function icon(id, cls = "ic") {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", cls);
+  const use = document.createElementNS(SVG_NS, "use");
+  use.setAttribute("href", "#" + id);
+  svg.appendChild(use);
+  return svg;
+}
+
+function fmtUptime(startedSecs) {
+  const total = Math.max(0, Math.floor(Date.now() / 1000) - startedSecs);
+  const pad = (n) => String(n).padStart(2, "0");
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+const liveSession = (profileId) => running.find((r) => r.profileId === profileId);
+
+/* uptimes tick every second without re-rendering the lists */
+function updateUptimes() {
+  for (const el of document.querySelectorAll("[data-started]")) {
+    el.textContent = fmtUptime(Number(el.dataset.started));
+  }
+}
+
 /* ---------------- sidebar ---------------- */
 function renderList() {
   const list = $("profile-list");
@@ -133,59 +169,112 @@ function renderList() {
     if (group !== lastGroup) {
       lastGroup = group;
       const gl = document.createElement("div");
-      gl.className = "group-label";
+      gl.className = "group-label micro";
       gl.textContent = group;
       list.appendChild(gl);
     }
+    const live = liveSession(p.id);
     const item = document.createElement("div");
-    item.className = "profile-item" + (current && current.id === p.id ? " active" : "");
-    if (running.some((r) => r.profileId === p.id)) {
-      const dot = document.createElement("span");
-      dot.className = "dot";
-      item.appendChild(dot);
-    }
-    const name = document.createElement("span");
+    item.className = "conn" +
+      (current && current.id === p.id ? " selected" : "") +
+      (live ? " live" : "");
+    item.tabIndex = 0;
+    item.title = live ? `Connected — double-click to open another session` : "Double-click to connect";
+
+    const name = document.createElement("div");
+    name.className = "conn-name";
     name.textContent = p.name;
-    item.appendChild(name);
-    const host = document.createElement("span");
-    host.className = "host";
-    host.textContent = p.host;
-    item.appendChild(host);
+    const host = document.createElement("div");
+    host.className = "conn-host";
+    host.textContent = p.host || "no address";
+    item.append(name, host);
+
+    if (live) {
+      const up = document.createElement("div");
+      up.className = "conn-uptime";
+      up.dataset.started = live.startedSecs;
+      up.textContent = fmtUptime(live.startedSecs);
+      item.appendChild(up);
+    }
+
     item.onclick = () => selectProfile(p.id);
     item.ondblclick = () => launch(p.id);
+    item.onkeydown = (e) => {
+      if (e.key === "Enter") { e.preventDefault(); selectProfile(p.id); }
+    };
     list.appendChild(item);
   }
   if (!filtered.length) {
-    list.innerHTML = '<div class="group-label">No profiles</div>';
+    const empty = document.createElement("div");
+    empty.className = "list-empty";
+    empty.textContent = q ? "Nothing matches that search." : "No connections yet.";
+    list.appendChild(empty);
   }
 }
 
 function renderRunning() {
   const box = $("running-list");
+  const count = $("session-count");
   box.innerHTML = "";
+  count.textContent = String(running.length);
+  count.classList.toggle("on", running.length > 0);
+  // the brand mark doubles as a global "something is connected" indicator
+  document.querySelector(".brand-mark").classList.toggle("live", running.length > 0);
+
   if (!running.length) {
-    box.innerHTML = '<p class="empty">None</p>';
+    const empty = document.createElement("div");
+    empty.className = "sessions-empty";
+    empty.textContent = "Nothing connected";
+    box.appendChild(empty);
     return;
   }
   for (const r of running) {
     const row = document.createElement("div");
-    row.className = "run-item";
-    row.innerHTML = `<span class="dot"></span><span>${escapeHtml(r.profileName)}</span>`;
+    row.className = "session";
+
+    const name = document.createElement("span");
+    name.className = "session-name";
+    name.textContent = r.profileName;
+
+    const time = document.createElement("span");
+    time.className = "session-time";
+    time.dataset.started = r.startedSecs;
+    time.textContent = fmtUptime(r.startedSecs);
+
     const kill = document.createElement("button");
-    kill.className = "kill";
+    kill.className = "icon-btn danger";
     kill.title = "Disconnect";
-    kill.textContent = "✕";
+    kill.setAttribute("aria-label", `Disconnect ${r.profileName}`);
+    kill.appendChild(icon("i-power"));
     kill.onclick = async () => {
       await invoke("kill_session", { sessionId: r.sessionId });
       await pollRunning();
     };
-    row.appendChild(kill);
+
+    row.append(name, time, kill);
     box.appendChild(row);
   }
 }
 
-function escapeHtml(s) {
-  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+/* the editor header mirrors the connection's live state */
+function updateHead() {
+  if (!current) return;
+  const p = profiles.find((x) => x.id === current.id);
+  const target = [
+    current.username ? `${current.username}@` : "",
+    current.host || "no address",
+    current.port && current.port !== 3389 ? `:${current.port}` : "",
+  ].join("");
+  $("meta-target").textContent = target;
+
+  const live = p ? liveSession(p.id) : null;
+  const chip = $("live-chip");
+  chip.hidden = !live;
+  if (live) {
+    const up = $("live-uptime");
+    up.dataset.started = live.startedSecs;
+    up.textContent = fmtUptime(live.startedSecs);
+  }
 }
 
 /* ---------------- editor ---------------- */
@@ -213,6 +302,7 @@ function showEditor() {
   renderTabs();
   renderForm();
   renderList();
+  updateHead();
   updatePreview();
 }
 
@@ -222,6 +312,9 @@ function renderTabs() {
   for (const t of TABS) {
     const b = document.createElement("button");
     b.className = "tab" + (t.id === activeTab ? " active" : "");
+    b.type = "button";
+    b.role = "tab";
+    b.setAttribute("aria-selected", String(t.id === activeTab));
     b.textContent = t.label;
     b.onclick = () => { activeTab = t.id; renderTabs(); renderForm(); };
     nav.appendChild(b);
@@ -232,42 +325,58 @@ function renderForm() {
   const tab = TABS.find((t) => t.id === activeTab);
   const form = $("form");
   form.innerHTML = "";
-  const grid = document.createElement("div");
-  grid.className = "grid";
-  for (const f of tab.fields) grid.appendChild(buildField(f));
-  form.appendChild(grid);
+  const list = document.createElement("div");
+  list.className = "settings";
+  for (const f of tab.fields) list.appendChild(buildRow(f));
+  form.appendChild(list);
+  form.scrollTop = 0;
 }
 
-function buildField(f) {
-  const wrap = document.createElement("div");
-  wrap.className = "field" + (f.type === "check" ? " check" : "") +
-    (f.type === "textarea" || f.type === "drives" ? " wide" : "");
+/* every row reads the same way: what it is on the left, the control on the
+   right. Controls that need the full width stack underneath instead. */
+function buildRow(f) {
+  const stacked = f.type === "textarea" || f.type === "drives";
+  const row = document.createElement("div");
+  row.className = "row" +
+    (stacked ? " stack" : "") +
+    (f.type === "number" ? " narrow" : "");
+
+  const text = document.createElement("div");
+  text.className = "row-text";
+  const label = document.createElement("label");
+  label.htmlFor = "fld-" + f.key;
+  label.textContent = f.label;
+  text.appendChild(label);
+  if (f.hint) {
+    const hint = document.createElement("p");
+    hint.className = "hint";
+    hint.textContent = f.hint;
+    text.appendChild(hint);
+  }
+
+  const control = document.createElement("div");
+  control.className = "row-control";
+  control.appendChild(buildControl(f));
+
+  row.append(text, control);
+  return row;
+}
+
+function buildControl(f) {
+  const id = "fld-" + f.key;
 
   if (f.type === "check") {
     const input = document.createElement("input");
     input.type = "checkbox";
-    input.id = "fld-" + f.key;
+    input.id = id;
     input.checked = !!current[f.key];
     input.onchange = () => { current[f.key] = input.checked; updatePreview(); };
-    const label = document.createElement("label");
-    label.htmlFor = input.id;
-    label.textContent = f.label;
-    wrap.append(input, label);
-    if (f.hint) {
-      const hint = document.createElement("span");
-      hint.className = "hint";
-      hint.textContent = f.hint;
-      wrap.appendChild(hint);
-    }
-    return wrap;
+    return input;
   }
-
-  const label = document.createElement("label");
-  label.textContent = f.label;
-  wrap.appendChild(label);
 
   if (f.type === "select") {
     const sel = document.createElement("select");
+    sel.id = id;
     for (const [val, text] of f.options) {
       const o = document.createElement("option");
       o.value = val;
@@ -280,38 +389,59 @@ function buildField(f) {
       current[f.key] = isNum ? Number(sel.value) : sel.value;
       updatePreview();
     };
-    wrap.appendChild(sel);
-  } else if (f.type === "textarea") {
+    return sel;
+  }
+
+  if (f.type === "textarea") {
     const ta = document.createElement("textarea");
+    ta.id = id;
+    ta.className = "mono";
     ta.value = current[f.key] || "";
     if (f.ph) ta.placeholder = f.ph;
     ta.oninput = () => { current[f.key] = ta.value; updatePreview(); };
-    wrap.appendChild(ta);
-  } else if (f.type === "sizepreset") {
-    wrap.appendChild(buildSizePreset());
-  } else if (f.type === "drives") {
-    wrap.appendChild(buildDrivesEditor());
-  } else {
-    const input = document.createElement("input");
-    input.type = f.type;
-    if (f.ph) input.placeholder = f.ph;
-    if (f.min !== undefined) input.min = f.min;
-    if (f.max !== undefined) input.max = f.max;
-    input.value = current[f.key] ?? "";
-    input.oninput = () => {
-      current[f.key] = f.type === "number" ? Number(input.value || 0) : input.value;
-      updatePreview();
-    };
-    wrap.appendChild(input);
+    return ta;
   }
 
-  if (f.hint) {
-    const hint = document.createElement("span");
-    hint.className = "hint";
-    hint.textContent = f.hint;
-    wrap.appendChild(hint);
-  }
-  return wrap;
+  if (f.type === "sizepreset") return buildSizePreset(id);
+  if (f.type === "drives") return buildDrivesEditor();
+  if (f.type === "wh") return buildWidthHeight();
+
+  const input = document.createElement("input");
+  input.type = f.type;
+  input.id = id;
+  if (MONO_KEYS.has(f.key)) input.className = "mono";
+  if (f.ph) input.placeholder = f.ph;
+  if (f.min !== undefined) input.min = f.min;
+  if (f.max !== undefined) input.max = f.max;
+  input.value = current[f.key] ?? "";
+  input.oninput = () => {
+    current[f.key] = f.type === "number" ? Number(input.value || 0) : input.value;
+    if (f.key === "host" || f.key === "username" || f.key === "port") updateHead();
+    updatePreview();
+  };
+  return input;
+}
+
+/* width and height are one idea, so they share a row */
+function buildWidthHeight() {
+  const box = document.createElement("div");
+  box.className = "wh";
+  const make = (key, ph) => {
+    const i = document.createElement("input");
+    i.type = "number";
+    i.id = "fld-" + key;
+    i.className = "mono";
+    i.min = 0; i.max = 8192;
+    i.placeholder = ph;
+    i.value = current[key] || "";
+    i.oninput = () => { current[key] = Number(i.value || 0); updatePreview(); };
+    return i;
+  };
+  const by = document.createElement("span");
+  by.className = "by";
+  by.textContent = "×";
+  box.append(make("width", "auto"), by, make("height", "auto"));
+  return box;
 }
 
 // Percentage presets for the desktop size requested from the server, as a
@@ -339,9 +469,9 @@ function sizeForPct(pct) {
   return [Math.floor((sw * pct) / 200) * 2, Math.floor((sh * pct) / 200) * 2];
 }
 
-function buildSizePreset() {
+function buildSizePreset(id) {
   const sel = document.createElement("select");
-  const [sw, sh] = screenPixels();
+  sel.id = id;
 
   const addOption = (parent, value, text) => {
     const o = document.createElement("option");
@@ -396,15 +526,7 @@ function buildSizePreset() {
     updatePreview();
   };
 
-  const note = document.createElement("span");
-  note.className = "hint";
-  note.textContent = `This screen is ${sw}×${sh}.`;
-  const box = document.createElement("div");
-  box.style.display = "flex";
-  box.style.flexDirection = "column";
-  box.style.gap = "5px";
-  box.append(sel, note);
-  return box;
+  return sel;
 }
 
 function buildDrivesEditor() {
@@ -416,22 +538,27 @@ function buildDrivesEditor() {
       const row = document.createElement("div");
       row.className = "drive-row";
       const name = document.createElement("input");
-      name.type = "text"; name.className = "dname"; name.placeholder = "share name";
+      name.type = "text"; name.className = "dname mono"; name.placeholder = "share name";
       name.value = d.name;
       name.oninput = () => { d.name = name.value; updatePreview(); };
       const path = document.createElement("input");
-      path.type = "text"; path.className = "dpath"; path.placeholder = "/local/path";
+      path.type = "text"; path.className = "dpath mono"; path.placeholder = "/local/path";
       path.value = d.path;
       path.oninput = () => { d.path = path.value; updatePreview(); };
       const rm = document.createElement("button");
-      rm.className = "small"; rm.textContent = "✕";
+      rm.type = "button";
+      rm.className = "icon-btn danger";
+      rm.title = "Remove folder";
+      rm.setAttribute("aria-label", "Remove folder");
+      rm.appendChild(icon("i-close"));
       rm.onclick = () => { current.drives.splice(i, 1); render(); updatePreview(); };
       row.append(name, path, rm);
       box.appendChild(row);
     });
     const add = document.createElement("button");
-    add.className = "small";
-    add.textContent = "＋ Add folder";
+    add.type = "button";
+    add.className = "btn small";
+    add.append(icon("i-folder"), Object.assign(document.createElement("span"), { textContent: "Add folder" }));
     add.onclick = () => { current.drives.push({ name: "", path: "" }); render(); };
     box.appendChild(add);
   };
@@ -471,13 +598,22 @@ async function saveCurrent() {
   }
 }
 
-async function deleteCurrent() {
+/* Delete sits next to Connect, so it always asks first */
+function deleteCurrent() {
   if (!current || !current.id) return;
-  profiles = await invoke("delete_profile", { id: current.id });
-  current = null;
-  $("editor").hidden = true;
-  $("placeholder").hidden = false;
-  renderList();
+  const dlg = $("del-dialog");
+  const name = current.name || "this connection";
+  $("del-msg").textContent = `${name} will be removed from the list. This cannot be undone.`;
+  dlg.onclose = async () => {
+    if (dlg.returnValue !== "ok" || !current) return;
+    profiles = await invoke("delete_profile", { id: current.id });
+    current = null;
+    $("editor").hidden = true;
+    $("placeholder").hidden = false;
+    renderList();
+    toast(`Deleted ${name}`);
+  };
+  dlg.showModal();
 }
 
 async function duplicateCurrent() {
@@ -575,6 +711,7 @@ async function pollRunning() {
     running = poll.running;
     renderRunning();
     renderList();
+    updateHead();
     for (const f of poll.finished) {
       if (f.certChange) { promptCertChange(f); continue; }
       // failures are in the log (the backend lights the badge) — no toast
@@ -613,8 +750,10 @@ function renderLog() {
   }
   if (!body.children.length) {
     const empty = document.createElement("div");
-    empty.className = "log-line";
-    empty.textContent = q ? "Nothing matches the filter." : "Log is empty.";
+    empty.className = "log-line log-empty";
+    empty.textContent = q
+      ? "Nothing matches that filter."
+      : "Nothing logged yet. Connections and failures show up here.";
     body.appendChild(empty);
   }
   body.scrollTop = body.scrollHeight;
@@ -629,7 +768,7 @@ async function openLog() {
   try {
     const text = await invoke("read_log");
     logLines = text ? text.split("\n").filter((l) => l.length) : [];
-    $("log-head").querySelector("h2").title = await invoke("log_path");
+    $("log-title").title = await invoke("log_path");
   } catch (e) {
     logLines = [String(e)];
   }
@@ -669,14 +808,31 @@ async function clearLog() {
 }
 
 /* ---------------- init ---------------- */
+async function copyCommand() {
+  const text = $("cmd-text").textContent;
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Command copied");
+  } catch {
+    toast("Could not reach the clipboard", true);
+  }
+}
+
 async function init() {
   $("btn-new").onclick = newProfile;
+  $("ph-new").onclick = newProfile;
+  $("cmd-copy").onclick = copyCommand;
   $("btn-save").onclick = saveCurrent;
   $("btn-delete").onclick = deleteCurrent;
   $("btn-duplicate").onclick = duplicateCurrent;
   $("btn-launch").onclick = () => current && launch(current.id);
   $("search").oninput = renderList;
-  $("f-name").oninput = () => { if (current) current.name = $("f-name").value; };
+  $("f-name").oninput = () => {
+    if (!current) return;
+    current.name = $("f-name").value;
+    updatePreview();
+  };
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); saveCurrent(); }
   });
@@ -711,8 +867,10 @@ async function init() {
 
   profiles = await invoke("load_profiles");
   renderList();
+  renderRunning();
   pollRunning();
   setInterval(pollRunning, 2000);
+  setInterval(updateUptimes, 1000);
 }
 
 init();
