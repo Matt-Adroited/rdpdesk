@@ -20,13 +20,29 @@
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5l7 3v5c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9v-5z"/><path d="M12 9v4M12 16h.01"/></symbol>
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M4 7a2 2 0 0 1 2-2h3.5l2 2.5H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></symbol>
     <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 5h11l3 3v11H5z"/><path d="M9 5v5h6V5M9 19v-5h6v5"/></symbol>
+    <symbol id="i-command" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8 12h8M12 8v8"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19 14.5A7.5 7.5 0 0 1 9.5 5 7.5 7.5 0 1 0 19 14.5z"/></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l2-6 4 12 2-6h6"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="6" rx="1.5"/><rect x="4" y="14" width="16" height="6" rx="1.5"/><path d="M8 7h.01M8 17h.01M12 7h5M12 17h5"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M6 14h8M16 14h2"/></symbol>
   </svg>
 
   <div id="app">
     <aside id="sidebar">
       <header class="brand">
-        <span class="brand-mark" aria-hidden="true"></span>
-        <h1>RDPDesk</h1>
+        <div class="brand-lockup">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <div>
+            <h1>RDPDesk</h1>
+            <span class="brand-sub">Connection desk</span>
+          </div>
+        </div>
+        <button id="btn-theme" class="icon-btn" title="Switch theme" aria-label="Switch theme">
+          <svg class="ic theme-sun"><use href="#i-sun"/></svg>
+          <svg class="ic theme-moon"><use href="#i-moon"/></svg>
+        </button>
         <button id="btn-new" class="icon-btn" title="New connection" aria-label="New connection">
           <svg class="ic"><use href="#i-plus"/></svg>
         </button>
@@ -35,8 +51,13 @@
       <div class="search">
         <svg class="ic search-ic" aria-hidden="true"><use href="#i-search"/></svg>
         <input id="search" type="search" placeholder="Search" aria-label="Search connections" />
+        <kbd>/</kbd>
       </div>
 
+      <div class="list-heading">
+        <span class="micro">Connections</span>
+        <span id="profile-count" class="micro count">0</span>
+      </div>
       <nav id="profile-list" aria-label="Connections"></nav>
 
       <section id="sessions" aria-label="Live sessions">
@@ -57,13 +78,41 @@
     </aside>
 
     <main id="main">
+      <header id="workspace-bar">
+        <div class="workspace-title">
+          <span class="eyebrow">Workspace</span>
+          <strong>Connections</strong>
+        </div>
+        <div class="workspace-actions">
+          <button id="btn-command" class="utility-btn" title="Open command palette (Ctrl+K)">
+            <svg class="ic"><use href="#i-command"/></svg>
+            <span>Command palette</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+          <button id="btn-quick" class="btn primary quick-btn">
+            <svg class="ic"><use href="#i-plus"/></svg><span>Quick connect</span>
+          </button>
+        </div>
+      </header>
       <div id="placeholder">
         <div class="ph-inner">
-          <p class="ph-title">No connection selected</p>
-          <p class="ph-sub">Pick one from the list, or create a connection to get started.</p>
-          <button id="ph-new" class="btn primary">
-            <svg class="ic"><use href="#i-plus"/></svg><span>New connection</span>
-          </button>
+          <div class="hero-mark" aria-hidden="true"><svg class="hero-icon"><use href="#i-activity"/></svg></div>
+          <p class="eyebrow">Remote desktop workspace</p>
+          <h2 class="ph-title">Ready when you are.</h2>
+          <p class="ph-sub">Create a saved connection for the places you work, or jump straight into a one-off session.</p>
+          <div class="welcome-actions">
+            <button id="ph-new" class="btn primary">
+              <svg class="ic"><use href="#i-plus"/></svg><span>New connection</span>
+            </button>
+            <button id="ph-quick" class="btn">
+              <svg class="ic"><use href="#i-arrow"/></svg><span>Quick connect</span>
+            </button>
+          </div>
+          <div class="welcome-stats" aria-label="Workspace summary">
+            <div><strong id="stat-profiles">0</strong><span>saved connections</span></div>
+            <div><strong id="stat-running">0</strong><span>active sessions</span></div>
+            <div><strong>Ctrl K</strong><span>command palette</span></div>
+          </div>
         </div>
       </div>
 
@@ -158,6 +207,36 @@
         <button id="cert-ok" value="ok" class="btn primary">Accept and reconnect</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="quick-dialog">
+    <form method="dialog" id="quick-form">
+      <div class="dialog-kicker"><span class="status-dot"></span> One-off session</div>
+      <h3>Quick connect</h3>
+      <p class="dialog-sub">Start a session without building a saved profile first.</p>
+      <div class="quick-grid">
+        <label>Host<input id="quick-host" class="mono" type="text" placeholder="server.example.com" required /></label>
+        <label>Port<input id="quick-port" class="mono" type="number" value="3389" min="1" max="65535" /></label>
+        <label>Username<input id="quick-user" class="mono" type="text" placeholder="optional" /></label>
+        <label>Password<input id="quick-password" type="password" placeholder="optional" autocomplete="off" /></label>
+      </div>
+      <div class="dlg-actions">
+        <button value="cancel" class="btn">Cancel</button>
+        <button id="quick-ok" value="ok" class="btn primary">Connect</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="command-dialog">
+    <div class="palette">
+      <div class="palette-search">
+        <svg class="ic"><use href="#i-command"/></svg>
+        <input id="command-input" type="search" placeholder="What do you want to do?" aria-label="Command palette" autocomplete="off" />
+        <kbd>Esc</kbd>
+      </div>
+      <div id="command-list" class="command-list" role="listbox" aria-label="Commands"></div>
+      <div class="palette-foot"><span><svg class="ic"><use href="#i-keyboard"/></svg> Keyboard first</span><span>↑ ↓ to navigate · Enter to run</span></div>
+    </div>
   </dialog>
 
   <div id="toast" hidden></div>

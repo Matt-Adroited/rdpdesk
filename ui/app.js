@@ -10,7 +10,7 @@ const TABS = [
       { key: "username", label: "Username", type: "text" },
       { key: "domain", label: "Domain", type: "text" },
       { key: "password", label: "Password", type: "password",
-        hint: "Stored in plain text. Leave empty to be asked when connecting." },
+        hint: "Stored in the desktop keyring. Leave empty to be asked when connecting." },
       { key: "group", label: "Group", type: "text", ph: "e.g. Work",
         hint: "Sorts the connection into a folder in the sidebar." },
       { key: "adminConsole", label: "Connect to the console session", type: "check" },
@@ -85,7 +85,7 @@ const TABS = [
       { key: "gatewayUser", label: "Gateway username", type: "text" },
       { key: "gatewayDomain", label: "Gateway domain", type: "text" },
       { key: "gatewayPassword", label: "Gateway password", type: "password",
-        hint: "Stored in plain text." },
+        hint: "Stored in the desktop keyring." },
     ],
   },
   {
@@ -97,6 +97,51 @@ const TABS = [
     ],
   },
 ];
+
+const FIELD_SECTIONS = {
+  host: ["Endpoint", "Where the remote desktop lives."],
+  port: ["Endpoint", "Where the remote desktop lives."],
+  username: ["Sign-in", "Credentials used for the remote session."],
+  domain: ["Sign-in", "Credentials used for the remote session."],
+  password: ["Sign-in", "Credentials used for the remote session."],
+  group: ["Profile details", "Keep related connections together."],
+  adminConsole: ["Profile details", "Keep related connections together."],
+  fullscreen: ["Session window", "How the remote desktop opens."],
+  multimon: ["Session window", "How the remote desktop opens."],
+  windowSize: ["Geometry", "Choose the remote desktop size."],
+  width: ["Geometry", "Choose the remote desktop size."],
+  height: ["Geometry", "Choose the remote desktop size."],
+  dynamicResolution: ["Window behavior", "How the session responds when resized."],
+  smartSizing: ["Window behavior", "How the session responds when resized."],
+  hideFromTaskbar: ["Window behavior", "How the session responds when resized."],
+  floatbar: ["Window behavior", "How the session responds when resized."],
+  scale: ["Rendering", "Image quality and color depth."],
+  bpp: ["Rendering", "Image quality and color depth."],
+  sound: ["Audio", "Audio and device forwarding."],
+  microphone: ["Audio", "Audio and device forwarding."],
+  clipboard: ["Forwarding", "Audio and device forwarding."],
+  printers: ["Forwarding", "Audio and device forwarding."],
+  smartcard: ["Forwarding", "Audio and device forwarding."],
+  homeDrive: ["Forwarding", "Audio and device forwarding."],
+  drives: ["Forwarding", "Audio and device forwarding."],
+  networkType: ["Network", "Tune the session for the link underneath it."],
+  gfx: ["Network", "Tune the session for the link underneath it."],
+  compression: ["Network", "Tune the session for the link underneath it."],
+  fonts: ["Experience", "Balance visual fidelity and responsiveness."],
+  wallpaper: ["Experience", "Balance visual fidelity and responsiveness."],
+  themes: ["Experience", "Balance visual fidelity and responsiveness."],
+  aero: ["Experience", "Balance visual fidelity and responsiveness."],
+  windowDrag: ["Experience", "Balance visual fidelity and responsiveness."],
+  menuAnims: ["Experience", "Balance visual fidelity and responsiveness."],
+  security: ["Trust & transport", "Choose how the session is negotiated."],
+  certPolicy: ["Trust & transport", "Choose how the session is negotiated."],
+  gatewayHost: ["Gateway endpoint", "Route the session through a gateway."],
+  gatewayPort: ["Gateway endpoint", "Route the session through a gateway."],
+  gatewayUser: ["Gateway sign-in", "Credentials for the gateway."],
+  gatewayDomain: ["Gateway sign-in", "Credentials for the gateway."],
+  gatewayPassword: ["Gateway sign-in", "Credentials for the gateway."],
+  customArgs: ["Advanced options", "Arguments for unusual environments and expert tuning."],
+};
 
 const DEFAULT_PROFILE = {
   id: "", name: "", group: "",
@@ -120,8 +165,36 @@ let activeTab = "connection";
 let running = [];
 let logLines = [];
 let logOpen = false;
+let commandIndex = 0;
+
+const COMMANDS = [
+  { id: "new", label: "New connection", hint: "Create a saved RDP profile", icon: "i-plus", run: newProfile },
+  { id: "quick", label: "Quick connect", hint: "Connect with the essentials", icon: "i-arrow", run: quickConnect },
+  { id: "search", label: "Search connections", hint: "Jump to the sidebar search", icon: "i-search", run: focusSearch },
+  { id: "log", label: "Open activity log", hint: "Review launches and failures", icon: "i-log", run: openLog },
+  { id: "theme", label: "Switch theme", hint: "Toggle dark and light mode", icon: "i-sun", run: toggleTheme },
+];
 
 const $ = (id) => document.getElementById(id);
+
+function applyTheme(theme) {
+  if (theme === "light") document.body.dataset.theme = "light";
+  else delete document.body.dataset.theme;
+  localStorage.setItem("rdpdesk-theme", theme === "light" ? "light" : "dark");
+  const light = theme === "light";
+  $("btn-theme").title = light ? "Use dark theme" : "Use light theme";
+  $("btn-theme").setAttribute("aria-label", light ? "Use dark theme" : "Use light theme");
+}
+
+function toggleTheme() {
+  applyTheme(document.body.dataset.theme === "light" ? "dark" : "light");
+}
+
+function focusSearch() {
+  closeCommandPalette();
+  $("search").focus();
+  $("search").select();
+}
 
 /* value fields hold machine data, so they are set in mono; names and group
    labels are human language and stay in the sans face */
@@ -162,6 +235,8 @@ function updateUptimes() {
 function renderList() {
   const list = $("profile-list");
   const q = $("search").value.trim().toLowerCase();
+  $("profile-count").textContent = String(profiles.length);
+  $("stat-profiles").textContent = String(profiles.length);
   list.innerHTML = "";
   const filtered = profiles.filter(
     (p) => !q || p.name.toLowerCase().includes(q) || p.host.toLowerCase().includes(q)
@@ -220,6 +295,7 @@ function renderRunning() {
   const count = $("session-count");
   box.innerHTML = "";
   count.textContent = String(running.length);
+  $("stat-running").textContent = String(running.length);
   count.classList.toggle("on", running.length > 0);
   // the brand mark doubles as a global "something is connected" indicator
   document.querySelector(".brand-mark").classList.toggle("live", running.length > 0);
@@ -335,7 +411,25 @@ function renderForm() {
   form.innerHTML = "";
   const list = document.createElement("div");
   list.className = "settings";
-  for (const f of tab.fields) list.appendChild(buildRow(f));
+  let activeSection = null;
+  for (const f of tab.fields) {
+    const [title, description] = FIELD_SECTIONS[f.key] || [tab.label, "Connection settings."];
+    if (!activeSection || activeSection.dataset.section !== title) {
+      activeSection = document.createElement("section");
+      activeSection.className = "settings-section";
+      activeSection.dataset.section = title;
+      const head = document.createElement("header");
+      head.className = "settings-section-head";
+      const h = document.createElement("h3");
+      h.textContent = title;
+      const p = document.createElement("p");
+      p.textContent = description;
+      head.append(h, p);
+      activeSection.appendChild(head);
+      list.appendChild(activeSection);
+    }
+    activeSection.appendChild(buildRow(f));
+  }
   form.appendChild(list);
   form.scrollTop = 0;
 }
@@ -633,6 +727,98 @@ async function duplicateCurrent() {
   toast("Duplicated — save to keep");
 }
 
+function openQuickConnect() {
+  const dlg = $("quick-dialog");
+  if (dlg.open) return;
+  $("quick-host").value = "";
+  $("quick-port").value = "3389";
+  $("quick-user").value = "";
+  $("quick-password").value = "";
+  dlg.onclose = async () => {
+    if (dlg.returnValue !== "ok") return;
+    const host = $("quick-host").value.trim();
+    if (!host) {
+      toast("Enter a host to connect", true);
+      return;
+    }
+    const profile = structuredClone(DEFAULT_PROFILE);
+    profile.id = "";
+    profile.name = host;
+    profile.host = host;
+    profile.port = Number($("quick-port").value || 3389);
+    profile.username = $("quick-user").value.trim();
+    profile.password = $("quick-password").value;
+    try {
+      profiles = await invoke("save_profile", { profile });
+      const saved = profiles.find((p) => p.host === host && p.name === host);
+      if (!saved) throw new Error("Could not create the connection");
+      current = structuredClone(saved);
+      showEditor();
+      await launch(saved.id);
+    } catch (e) {
+      toast(String(e), true);
+    }
+  };
+  dlg.showModal();
+  $("quick-host").focus();
+}
+
+function renderCommands() {
+  const list = $("command-list");
+  const q = $("command-input").value.trim().toLowerCase();
+  const visible = COMMANDS.filter((c) => !q || `${c.label} ${c.hint}`.toLowerCase().includes(q));
+  commandIndex = Math.min(commandIndex, Math.max(0, visible.length - 1));
+  list.innerHTML = "";
+  if (!visible.length) {
+    const empty = document.createElement("div");
+    empty.className = "command-empty";
+    empty.textContent = "No commands match that search.";
+    list.appendChild(empty);
+    return;
+  }
+  visible.forEach((command, index) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "command-item" + (index === commandIndex ? " active" : "");
+    button.setAttribute("role", "option");
+    button.setAttribute("aria-selected", String(index === commandIndex));
+    button.appendChild(icon(command.icon));
+    const copy = document.createElement("span");
+    copy.className = "command-copy";
+    copy.append(command.label, Object.assign(document.createElement("small"), { textContent: command.hint }));
+    button.appendChild(copy);
+    button.onclick = () => {
+      closeCommandPalette();
+      command.run();
+    };
+    list.appendChild(button);
+  });
+}
+
+function openCommandPalette() {
+  const dlg = $("command-dialog");
+  if (dlg.open) return;
+  commandIndex = 0;
+  $("command-input").value = "";
+  renderCommands();
+  dlg.showModal();
+  $("command-input").focus();
+}
+
+function closeCommandPalette() {
+  const dlg = $("command-dialog");
+  if (dlg.open) dlg.close();
+}
+
+function runSelectedCommand() {
+  const q = $("command-input").value.trim().toLowerCase();
+  const visible = COMMANDS.filter((c) => !q || `${c.label} ${c.hint}`.toLowerCase().includes(q));
+  const command = visible[commandIndex];
+  if (!command) return;
+  closeCommandPalette();
+  command.run();
+}
+
 // TLS pin mismatch: show the new fingerprint; accepting drops the stale pin
 // (backend accept_cert) and relaunches so trust-on-first-use re-pins it.
 // A fingerprint that fails again after being accepted is not a stale pin —
@@ -828,20 +1014,59 @@ async function copyCommand() {
 }
 
 async function init() {
+  const storedTheme = localStorage.getItem("rdpdesk-theme");
+  const preferredTheme = storedTheme || (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+  applyTheme(preferredTheme);
+
   $("btn-new").onclick = newProfile;
   $("ph-new").onclick = newProfile;
+  $("btn-quick").onclick = openQuickConnect;
+  $("ph-quick").onclick = openQuickConnect;
+  $("btn-command").onclick = openCommandPalette;
+  $("btn-theme").onclick = toggleTheme;
   $("cmd-copy").onclick = copyCommand;
   $("btn-save").onclick = saveCurrent;
   $("btn-delete").onclick = deleteCurrent;
   $("btn-duplicate").onclick = duplicateCurrent;
   $("btn-launch").onclick = () => current && launch(current.id);
   $("search").oninput = renderList;
+  $("command-input").oninput = () => { commandIndex = 0; renderCommands(); };
+  $("command-input").onkeydown = (e) => {
+    const count = $("command-list").querySelectorAll(".command-item").length;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      commandIndex = count ? (commandIndex + 1) % count : 0;
+      renderCommands();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      commandIndex = count ? (commandIndex - 1 + count) % count : 0;
+      renderCommands();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      runSelectedCommand();
+    }
+  };
   $("f-name").oninput = () => {
     if (!current) return;
     current.name = $("f-name").value;
     updatePreview();
   };
   document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      openCommandPalette();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
+      e.preventDefault();
+      newProfile();
+      return;
+    }
+    if (e.key === "/" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
+      e.preventDefault();
+      focusSearch();
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); saveCurrent(); }
   });
 

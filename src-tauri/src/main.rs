@@ -10,9 +10,10 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use keyring::Entry;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent, Wry};
+use tauri::{AppHandle, Emitter, Manager, State, Wry};
 use uuid::Uuid;
 
 struct SessionEntry {
@@ -445,6 +446,67 @@ fn profiles_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join("profiles.json"))
 }
 
+const KEYRING_SERVICE: &str = "dev.matt.rdpdesk";
+
+fn secret_entry(profile_id: &str, kind: &str) -> Result<Entry, String> {
+    Entry::new(KEYRING_SERVICE, &format!("profile:{profile_id}:{kind}"))
+        .map_err(|e| format!("Could not access the desktop keyring: {e}"))
+}
+
+fn read_secret(profile_id: &str, kind: &str) -> Option<String> {
+    secret_entry(profile_id, kind).ok()?.get_password().ok()
+}
+
+fn write_secret(profile_id: &str, kind: &str, value: &str) -> Result<(), String> {
+    let entry = secret_entry(profile_id, kind)?;
+    if value.is_empty() {
+        let _ = entry.delete_credential();
+    } else {
+        entry
+            .set_password(value)
+            .map_err(|e| format!("Could not save the {kind} in the desktop keyring: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Move legacy plaintext secrets into the keyring and hydrate the copy sent
+/// to the frontend. The profile file remains useful even if the keyring is
+/// unavailable, but new secrets are never written there.
+fn profiles_with_secrets(app: &AppHandle) -> Result<Vec<Profile>, String> {
+    let mut profiles = read_profiles(app)?;
+    let mut migrated = false;
+    for profile in &mut profiles {
+        if !profile.password.is_empty() {
+            let password = profile.password.clone();
+            write_secret(&profile.id, "password", &password)?;
+            profile.password.clear();
+            migrated = true;
+        }
+        if !profile.gateway_password.is_empty() {
+            let password = profile.gateway_password.clone();
+            write_secret(&profile.id, "gateway-password", &password)?;
+            profile.gateway_password.clear();
+            migrated = true;
+        }
+        if profile.password.is_empty() {
+            profile.password = read_secret(&profile.id, "password").unwrap_or_default();
+        }
+        if profile.gateway_password.is_empty() {
+            profile.gateway_password =
+                read_secret(&profile.id, "gateway-password").unwrap_or_default();
+        }
+    }
+    if migrated {
+        let mut disk_profiles = profiles.clone();
+        for profile in &mut disk_profiles {
+            profile.password.clear();
+            profile.gateway_password.clear();
+        }
+        write_profiles(app, &disk_profiles)?;
+    }
+    Ok(profiles)
+}
+
 fn read_profiles(app: &AppHandle) -> Result<Vec<Profile>, String> {
     let path = profiles_path(app)?;
     if !path.exists() {
@@ -469,7 +531,10 @@ fn read_profiles_sorted(app: &AppHandle) -> Result<Vec<Profile>, String> {
 
 #[tauri::command]
 fn load_profiles(app: AppHandle) -> Result<Vec<Profile>, String> {
-    read_profiles_sorted(&app)
+    let mut profiles = profiles_with_secrets(&app)?;
+    profiles.sort_by(|a, b| (a.group.to_lowercase(), a.name.to_lowercase())
+        .cmp(&(b.group.to_lowercase(), b.name.to_lowercase())));
+    Ok(profiles)
 }
 
 /// Tray menu mirroring the sidebar: ungrouped profiles at the top level,
@@ -535,16 +600,26 @@ fn save_profile(app: AppHandle, mut profile: Profile) -> Result<Vec<Profile>, St
     if profile.name.trim().is_empty() {
         return Err("Profile needs a name".into());
     }
+    let password = profile.password.clone();
+    let gateway_password = profile.gateway_password.clone();
+    profile.password.clear();
+    profile.gateway_password.clear();
     let mut profiles = read_profiles(&app)?;
+    let profile_id;
     if profile.id.is_empty() {
         profile.id = Uuid::new_v4().to_string();
+        profile_id = profile.id.clone();
         profiles.push(profile);
     } else if let Some(existing) = profiles.iter_mut().find(|p| p.id == profile.id) {
+        profile_id = profile.id.clone();
         *existing = profile;
     } else {
+        profile_id = profile.id.clone();
         profiles.push(profile);
     }
     write_profiles(&app, &profiles)?;
+    write_secret(&profile_id, "password", &password)?;
+    write_secret(&profile_id, "gateway-password", &gateway_password)?;
     refresh_tray_menu(&app);
     load_profiles(app)
 }
@@ -554,6 +629,8 @@ fn delete_profile(app: AppHandle, id: String) -> Result<Vec<Profile>, String> {
     let mut profiles = read_profiles(&app)?;
     profiles.retain(|p| p.id != id);
     write_profiles(&app, &profiles)?;
+    write_secret(&id, "password", "")?;
+    write_secret(&id, "gateway-password", "")?;
     refresh_tray_menu(&app);
     load_profiles(app)
 }
@@ -583,8 +660,16 @@ fn spawn_session_inner(app: &AppHandle, id: &str, password: Option<String>) -> R
     let profile = profiles
         .iter()
         .find(|p| p.id == id)
+        .cloned()
         .ok_or("Profile not found")?;
-    let args = profile.build_args(password.as_deref(), false)?;
+    let stored_password = password.or_else(|| {
+        if profile.password.is_empty() {
+            read_secret(&profile.id, "password")
+        } else {
+            Some(profile.password.clone())
+        }
+    });
+    let args = profile.build_args(stored_password.as_deref(), false)?;
 
     let session_id = Uuid::new_v4().to_string();
     let log_dir = app
@@ -606,7 +691,9 @@ fn spawn_session_inner(app: &AppHandle, id: &str, password: Option<String>) -> R
         .spawn()
         .map_err(|e| format!("Failed to start xfreerdp: {e}"))?;
 
-    let masked = profile.build_args(password.as_deref(), true).unwrap_or_default();
+    let masked = profile
+        .build_args(stored_password.as_deref(), true)
+        .unwrap_or_default();
     log_event(app, "INFO", &format!(
         "Launched \"{}\" (pid {}): xfreerdp {}",
         profile.name,
@@ -770,13 +857,6 @@ fn main() {
                 concat!("RDPDesk ", env!("CARGO_PKG_VERSION"), " started"),
             );
             Ok(())
-        })
-        .on_window_event(|window, event| {
-            // closing the window keeps RDPDesk in the tray; Quit lives there
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                let _ = window.hide();
-                api.prevent_close();
-            }
         })
         .invoke_handler(tauri::generate_handler![
             load_profiles,

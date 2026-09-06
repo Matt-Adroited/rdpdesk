@@ -25,7 +25,7 @@ pub struct Profile {
     pub port: u16,
     pub username: String,
     pub domain: String,
-    /// Stored in plain text in profiles.json. Leave empty to be asked at launch.
+    /// Hydrated from the desktop keyring. Leave empty to be asked at launch.
     pub password: String,
     pub admin_console: bool,
 
@@ -74,6 +74,7 @@ pub struct Profile {
     pub gateway_port: u16,
     pub gateway_user: String,
     pub gateway_domain: String,
+    /// Hydrated from the desktop keyring.
     pub gateway_password: String,
 
     // Advanced: raw xfreerdp arguments appended verbatim (shell-style quoting)
