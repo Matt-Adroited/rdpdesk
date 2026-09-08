@@ -169,7 +169,7 @@ let commandIndex = 0;
 
 const COMMANDS = [
   { id: "new", label: "New connection", hint: "Create a saved RDP profile", icon: "i-plus", run: newProfile },
-  { id: "quick", label: "Quick connect", hint: "Connect with the essentials", icon: "i-arrow", run: quickConnect },
+  { id: "quick", label: "Quick connect", hint: "Connect with the essentials", icon: "i-arrow", run: openQuickConnect },
   { id: "search", label: "Search connections", hint: "Jump to the sidebar search", icon: "i-search", run: focusSearch },
   { id: "log", label: "Open activity log", hint: "Review launches and failures", icon: "i-log", run: openLog },
   { id: "theme", label: "Switch theme", hint: "Toggle dark and light mode", icon: "i-sun", run: toggleTheme },
