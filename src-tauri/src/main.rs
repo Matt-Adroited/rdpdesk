@@ -26,6 +26,7 @@ struct SessionEntry {
     started_secs: u64,
     log_path: PathBuf,
     /// X11 id of the session window, filled in once the WM maps it
+    #[cfg(target_os = "linux")]
     xwindow: Arc<Mutex<Option<u32>>>,
     exited: Arc<AtomicBool>,
     killed_by_user: Arc<AtomicBool>,
@@ -94,6 +95,8 @@ struct SaveProfileResult {
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct Diagnostics {
+    platform: String,
+    client_name: String,
     freerdp_found: bool,
     freerdp_path: Option<String>,
     freerdp_version: Option<String>,
@@ -146,7 +149,7 @@ fn detect_cert_change(log_path: &Path) -> Option<CertChange> {
         .and_then(|l| l.rsplit(" is ").next())
         .map(|s| s.trim().trim_end_matches('.').to_string())
         .unwrap_or_default();
-    // "…/server/192.168.2.69_3389.pem" → "192.168.2.69:3389"
+    // "…/server/192.0.2.10_3389.pem" → "192.0.2.10:3389"
     let host = PathBuf::from(&pem_path)
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
@@ -159,12 +162,34 @@ fn detect_cert_change(log_path: &Path) -> Option<CertChange> {
 }
 
 fn freerdp_server_cert_dir() -> Option<PathBuf> {
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        if !xdg.trim().is_empty() {
-            return Some(PathBuf::from(xdg).join("freerdp").join("server"));
+    #[cfg(target_os = "macos")]
+    {
+        let mut cands = Vec::new();
+        if let Some(h) = std::env::var_os("HOME") {
+            let home = PathBuf::from(h);
+            cands.push(home.join("Library").join("Application Support").join("freerdp").join("server"));
+            if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+                if !xdg.trim().is_empty() {
+                    cands.push(PathBuf::from(xdg).join("freerdp").join("server"));
+                }
+            }
+            cands.push(home.join(".config").join("freerdp").join("server"));
         }
+        return cands
+            .iter()
+            .find(|p| p.exists())
+            .cloned()
+            .or_else(|| cands.into_iter().last());
     }
-    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config").join("freerdp").join("server"))
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+            if !xdg.trim().is_empty() {
+                return Some(PathBuf::from(xdg).join("freerdp").join("server"));
+            }
+        }
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config").join("freerdp").join("server"))
+    }
 }
 
 /// Accept a changed host key by dropping the stale pin; the next connect
@@ -349,18 +374,26 @@ fn snapshot_running(state: &AppState) -> Vec<RunningSession> {
     let map = state.running.lock().unwrap();
     let mut list: Vec<RunningSession> = map
         .iter()
-        .map(|(sid, e)| RunningSession {
-            session_id: sid.clone(),
-            profile_id: e.profile_id.clone(),
-            profile_name: e.profile_name.clone(),
-            started_secs: e.started_secs,
-            pid: e.pid,
-            has_window: e.xwindow.lock().unwrap().is_some(),
-            log_name: e
-                .log_path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default(),
+        .map(|(sid, e)| {
+            #[cfg(target_os = "linux")]
+            let has_window = e.xwindow.lock().unwrap().is_some();
+            #[cfg(target_os = "macos")]
+            let has_window = true;
+            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+            let has_window = false;
+            RunningSession {
+                session_id: sid.clone(),
+                profile_id: e.profile_id.clone(),
+                profile_name: e.profile_name.clone(),
+                started_secs: e.started_secs,
+                pid: e.pid,
+                has_window,
+                log_name: e
+                    .log_path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default(),
+            }
         })
         .collect();
     list.sort_by_key(|r| r.started_secs);
@@ -539,19 +572,42 @@ fn x11_raise(win: u32) -> Result<(), String> {
 }
 
 fn focus_session_by_id(state: &AppState, session_id: &str) -> Result<(), String> {
-    let win = state
-        .running
-        .lock()
-        .unwrap()
-        .get(session_id)
-        .and_then(|e| *e.xwindow.lock().unwrap())
-        .ok_or("That session has no window yet")?;
     #[cfg(target_os = "linux")]
-    return x11_raise(win);
-    #[cfg(not(target_os = "linux"))]
     {
-        let _ = win;
-        Err("Raising windows is only supported on Linux".into())
+        let win = state
+            .running
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .and_then(|e| *e.xwindow.lock().unwrap())
+            .ok_or("That session has no window yet")?;
+        return x11_raise(win);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let pid = state
+            .running
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .map(|e| e.pid)
+            .ok_or("Session is no longer running")?;
+        let script = format!(
+            "tell application \"System Events\" to set frontmost of first process whose unix id is {pid} to true"
+        );
+        let out = Command::new("osascript")
+            .args(["-e", &script])
+            .output()
+            .map_err(|e| format!("Failed to focus session: {e}"))?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        return Ok(());
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = (state, session_id);
+        Err("Raising windows is only supported on Linux and macOS".into())
     }
 }
 
@@ -583,8 +639,17 @@ fn prune_session_logs(dir: &Path, keep: &[PathBuf]) {
     }
 }
 
+fn default_client_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "sdl-freerdp3"
+    } else {
+        "xfreerdp"
+    }
+}
+
 /// Locate the FreeRDP client. Checks `RDPDESK_FREERDP`, then user settings override,
-/// then prefers `xfreerdp3` over `xfreerdp` on PATH.
+/// then standard binary names on PATH (plus Homebrew paths on macOS because GUI
+/// `.app` bundles do not inherit interactive shell `$PATH`).
 fn find_freerdp(override_path: &str) -> Result<PathBuf, String> {
     if let Ok(p) = std::env::var("RDPDESK_FREERDP") {
         let cand = PathBuf::from(p);
@@ -600,24 +665,55 @@ fn find_freerdp(override_path: &str) -> Result<PathBuf, String> {
         }
         return Err(format!("Configured FreeRDP binary not found: {custom}"));
     }
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    for name in ["xfreerdp3", "xfreerdp"] {
-        for dir in std::env::split_paths(&path) {
+
+    #[cfg(target_os = "macos")]
+    let names = ["sdl-freerdp3", "sdl-freerdp", "xfreerdp3", "xfreerdp"];
+    #[cfg(not(target_os = "macos"))]
+    let names = ["xfreerdp3", "xfreerdp"];
+
+    #[allow(unused_mut)]
+    let mut search_dirs: Vec<PathBuf> = std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )
+    .collect();
+    #[cfg(target_os = "macos")]
+    {
+        for extra in ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"] {
+            let p = PathBuf::from(extra);
+            if !search_dirs.contains(&p) {
+                search_dirs.push(p);
+            }
+        }
+    }
+
+    for name in names {
+        for dir in &search_dirs {
             let cand = dir.join(name);
             if cand.is_file() {
                 return Ok(cand);
             }
         }
     }
+
+    #[cfg(target_os = "macos")]
+    return Err("FreeRDP not found — install it first via Homebrew (`brew install freerdp`)".into());
+    #[cfg(not(target_os = "macos"))]
     Err("FreeRDP not found — install it first (Fedora: `dnf install freerdp`, \
          Ubuntu: `apt install freerdp3-x11`)"
         .into())
 }
 
 fn probe_diagnostics(override_path: &str) -> Diagnostics {
+    let platform = std::env::consts::OS.to_string();
+    #[cfg(target_os = "macos")]
+    let session_type = "cocoa".to_string();
+    #[cfg(not(target_os = "macos"))]
     let session_type = std::env::var("XDG_SESSION_TYPE").unwrap_or_else(|_| "unknown".into());
+
     let Ok(bin) = find_freerdp(override_path) else {
         return Diagnostics {
+            platform,
+            client_name: default_client_name().to_string(),
             freerdp_found: false,
             freerdp_path: None,
             freerdp_version: None,
@@ -625,6 +721,10 @@ fn probe_diagnostics(override_path: &str) -> Diagnostics {
             session_type,
         };
     };
+    let client_name = bin
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| default_client_name().to_string());
     let version = Command::new(&bin)
         .arg("--version")
         .output()
@@ -649,6 +749,8 @@ fn probe_diagnostics(override_path: &str) -> Diagnostics {
         .unwrap_or(false);
 
     Diagnostics {
+        platform,
+        client_name,
         freerdp_found: true,
         freerdp_path: Some(bin.display().to_string()),
         freerdp_version: version,
@@ -952,6 +1054,7 @@ fn delete_profile(app: AppHandle, id: String) -> Result<Vec<ProfileView>, String
 
 #[tauri::command]
 fn preview_command(
+    state: State<AppState>,
     profile: Profile,
     has_password: Option<bool>,
     has_gateway_password: Option<bool>,
@@ -963,7 +1066,8 @@ fn preview_command(
         has_password.unwrap_or(false),
         has_gateway_password.unwrap_or(false),
     )?;
-    Ok(format!("xfreerdp {}", shell_words::join(&args)))
+    let bin = cached_diagnostics(&state).client_name;
+    Ok(format!("{bin} {}", shell_words::join(&args)))
 }
 
 #[tauri::command]
@@ -1125,6 +1229,10 @@ fn spawn_profile_inner(
             .map_err(|e| format!("Failed to start xfreerdp: {e}"))?
     };
 
+    let client_name = bin
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| default_client_name().to_string());
     let pid = child.id();
     let masked = profile
         .build_args_full(password, gateway_password, true, false, false)
@@ -1133,7 +1241,7 @@ fn spawn_profile_inner(
         app,
         "INFO",
         &format!(
-            "Launched \"{}\" (pid {pid}{}): xfreerdp {}",
+            "Launched \"{}\" (pid {pid}{}): {client_name} {}",
             profile.name,
             if use_stdin { ", args via stdin" } else { "" },
             shell_words::join(&masked)
@@ -1156,6 +1264,7 @@ fn spawn_profile_inner(
         }
     }
 
+    #[cfg(target_os = "linux")]
     let xwindow: Arc<Mutex<Option<u32>>> = Arc::new(Mutex::new(None));
     let exited = Arc::new(AtomicBool::new(false));
     let killed_by_user = Arc::new(AtomicBool::new(false));
@@ -1180,6 +1289,7 @@ fn spawn_profile_inner(
 
     let entry = SessionEntry {
         pid,
+        #[cfg(target_os = "linux")]
         xwindow,
         exited: Arc::clone(&exited),
         killed_by_user: Arc::clone(&killed_by_user),
@@ -1289,7 +1399,7 @@ fn terminate_session_blocking(app: &AppHandle, session_id: &str) -> Result<(), S
         return Ok(());
     };
 
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         // Graceful SIGTERM first, then SIGKILL fallback after 1.5s
         unsafe {
@@ -1307,10 +1417,10 @@ fn terminate_session_blocking(app: &AppHandle, session_id: &str) -> Result<(), S
             }
         }
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     {
         let _ = (pid, exited);
-        return Err("Disconnecting sessions is only supported on Linux".into());
+        return Err("Disconnecting sessions is only supported on Unix systems".into());
     }
     Ok(())
 }
@@ -1336,6 +1446,7 @@ fn export_rdp(profile: Profile) -> Result<String, String> {
     Ok(profile.to_rdp_file())
 }
 
+#[cfg(not(target_os = "macos"))]
 fn find_on_path(bin: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path) {
@@ -1347,6 +1458,7 @@ fn find_on_path(bin: &str) -> Option<PathBuf> {
     None
 }
 
+#[cfg(not(target_os = "macos"))]
 fn prefers_kdialog() -> bool {
     std::env::var("XDG_CURRENT_DESKTOP")
         .map(|v| v.to_ascii_lowercase().contains("kde"))
@@ -1357,31 +1469,50 @@ fn prefers_kdialog() -> bool {
 #[tauri::command]
 async fn pick_folder() -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(|| {
-        let output = if prefers_kdialog() {
-            Command::new("kdialog")
-                .args(["--getexistingdirectory", ".", "--title", "Choose shared folder"])
+        #[cfg(target_os = "macos")]
+        {
+            let out = Command::new("osascript")
+                .args(["-e", "POSIX path of (choose folder with prompt \"Choose shared folder\")"])
                 .output()
-        } else if find_on_path("zenity").is_some() {
-            Command::new("zenity")
-                .args(["--file-selection", "--directory", "--title=Choose shared folder"])
-                .output()
-        } else if find_on_path("kdialog").is_some() {
-            Command::new("kdialog")
-                .args(["--getexistingdirectory", ".", "--title", "Choose shared folder"])
-                .output()
-        } else {
-            return Err("No native folder picker found (install zenity or kdialog)".into());
-        };
-
-        let out = output.map_err(|e| format!("Failed to open folder picker: {e}"))?;
-        if !out.status.success() {
-            return Ok(None); // user cancelled
+                .map_err(|e| format!("Failed to open folder picker: {e}"))?;
+            if !out.status.success() {
+                return Ok(None);
+            }
+            let chosen = String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .trim_end_matches('/')
+                .to_string();
+            return Ok((!chosen.is_empty()).then_some(chosen));
         }
-        let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if chosen.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(chosen))
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            let output = if prefers_kdialog() {
+                Command::new("kdialog")
+                    .args(["--getexistingdirectory", ".", "--title", "Choose shared folder"])
+                    .output()
+            } else if find_on_path("zenity").is_some() {
+                Command::new("zenity")
+                    .args(["--file-selection", "--directory", "--title=Choose shared folder"])
+                    .output()
+            } else if find_on_path("kdialog").is_some() {
+                Command::new("kdialog")
+                    .args(["--getexistingdirectory", ".", "--title", "Choose shared folder"])
+                    .output()
+            } else {
+                return Err("No native folder picker found (install zenity or kdialog)".into());
+            };
+
+            let out = output.map_err(|e| format!("Failed to open folder picker: {e}"))?;
+            if !out.status.success() {
+                return Ok(None); // user cancelled
+            }
+            let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if chosen.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(chosen))
+            }
         }
     })
     .await
@@ -1395,33 +1526,53 @@ async fn save_text_file(default_name: String, content: String) -> Result<Option<
             .chars()
             .map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '-' })
             .collect::<String>();
-        let output = if prefers_kdialog() {
-            Command::new("kdialog")
-                .args(["--getsavefilename", &safe_name, "*.rdp|RDP Connection Files"])
+
+        #[cfg(target_os = "macos")]
+        let chosen = {
+            let script = format!(
+                "POSIX path of (choose file name with prompt \"Export RDP connection\" default name \"{safe_name}\")"
+            );
+            let out = Command::new("osascript")
+                .args(["-e", &script])
                 .output()
-        } else if find_on_path("zenity").is_some() {
-            Command::new("zenity")
-                .args([
-                    "--file-selection",
-                    "--save",
-                    "--confirm-overwrite",
-                    &format!("--filename={safe_name}"),
-                    "--file-filter=RDP files | *.rdp",
-                ])
-                .output()
-        } else if find_on_path("kdialog").is_some() {
-            Command::new("kdialog")
-                .args(["--getsavefilename", &safe_name, "*.rdp|RDP Connection Files"])
-                .output()
-        } else {
-            return Err("NO_DIALOG".into());
+                .map_err(|e| format!("Failed to open save dialog: {e}"))?;
+            if !out.status.success() {
+                return Ok(None);
+            }
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
         };
 
-        let out = output.map_err(|e| format!("Failed to open save dialog: {e}"))?;
-        if !out.status.success() {
-            return Ok(None);
-        }
-        let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        #[cfg(not(target_os = "macos"))]
+        let chosen = {
+            let output = if prefers_kdialog() {
+                Command::new("kdialog")
+                    .args(["--getsavefilename", &safe_name, "*.rdp|RDP Connection Files"])
+                    .output()
+            } else if find_on_path("zenity").is_some() {
+                Command::new("zenity")
+                    .args([
+                        "--file-selection",
+                        "--save",
+                        "--confirm-overwrite",
+                        &format!("--filename={safe_name}"),
+                        "--file-filter=RDP files | *.rdp",
+                    ])
+                    .output()
+            } else if find_on_path("kdialog").is_some() {
+                Command::new("kdialog")
+                    .args(["--getsavefilename", &safe_name, "*.rdp|RDP Connection Files"])
+                    .output()
+            } else {
+                return Err("NO_DIALOG".into());
+            };
+
+            let out = output.map_err(|e| format!("Failed to open save dialog: {e}"))?;
+            if !out.status.success() {
+                return Ok(None);
+            }
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+
         if chosen.is_empty() {
             return Ok(None);
         }

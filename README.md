@@ -1,23 +1,35 @@
 # RDPDesk
 
-A FreeRDP session manager built with Tauri 2 + Rust — create, organize, and
-launch RDP connection profiles, Remmina-style. The GUI is plain HTML/CSS/JS
-rendered by WebKitGTK (no Node build step); sessions run as `xfreerdp`
-child processes in their own windows and are tracked/killable from the app.
+A FreeRDP 3 session manager for Linux and macOS built with Tauri 2 + Rust —
+create, organize, and launch RDP connection profiles, Remmina-style. The GUI is
+plain HTML/CSS/JS (no Node build step); sessions run as `xfreerdp3`/`xfreerdp`
+(Linux) or `sdl-freerdp3` (macOS) child processes in their own windows and are
+tracked/killable from the app.
 
 ## Requirements
 
 - Rust + `tauri-cli` 2.x (`cargo install tauri-cli`)
-- `xfreerdp` (FreeRDP 3.x) on PATH
-- webkit2gtk-4.1 / gtk3 dev packages
+- **Linux**: `xfreerdp3` / `xfreerdp` (FreeRDP 3.x) on PATH, plus `webkit2gtk-4.1` / `gtk3` dev packages
+- **macOS**: FreeRDP 3 via Homebrew (`brew install freerdp`, providing `sdl-freerdp3`) and Xcode Command Line Tools
 
 ## Run / build
 
 ```bash
 cd src-tauri
-cargo tauri dev      # development
-cargo tauri build    # produces deb/rpm/AppImage bundles
+cargo tauri dev                     # development
+cargo tauri build                   # Linux: deb/rpm/AppImage · macOS: .app/.dmg
+cargo tauri build --bundles dmg     # macOS DMG only
 ```
+
+On macOS, for unsigned local builds downloaded or copied into `/Applications`,
+clear the quarantine attribute once before opening:
+
+```bash
+xattr -cr /Applications/RDPDesk.app
+```
+
+Credentials are stored natively in the desktop Secret Service (KDE Wallet /
+GNOME Keyring) on Linux and macOS Keychain on macOS.
 
 ## Layout
 

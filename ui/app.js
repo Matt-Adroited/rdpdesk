@@ -304,6 +304,23 @@ function saveCollapsedGroups() {
 
 const $ = (id) => document.getElementById(id);
 
+const isMac = () =>
+  diagInfo?.platform === "macos" || /mac/i.test(navigator.platform || navigator.userAgent);
+
+function applyMacShortcutLabels() {
+  if (!isMac()) return;
+  const cmdBtnKbd = $("btn-command")?.querySelector("kbd");
+  if (cmdBtnKbd) cmdBtnKbd.textContent = "⌘ K";
+  for (const el of document.querySelectorAll("#shortcuts-dialog kbd, #placeholder .welcome-stats strong")) {
+    el.textContent = el.textContent
+      .replace("Ctrl Alt Enter", "⌘ ⌥ Return")
+      .replace(/\bCtrl\b/g, "⌘");
+  }
+  $("btn-new").title = "New connection (⌘N)";
+  $("btn-command").title = "Open command palette (⌘K)";
+  $("btn-save").title = "Save (⌘S)";
+}
+
 function resetSecretState() {
   secretState = {
     password: { mode: "keep", value: "" },
@@ -1185,6 +1202,9 @@ function renderForm(preserveScroll = false) {
   list.className = "settings";
   let activeSection = null;
   for (const f of tab.fields) {
+    if (isMac() && ["hideFromTaskbar", "floatbar", "wmClass"].includes(f.key)) {
+      continue;
+    }
     const [title, description] = FIELD_SECTIONS[f.key] || [tab.label, "Connection settings."];
     if (!activeSection || activeSection.dataset.section !== title) {
       activeSection = document.createElement("section");
@@ -1224,7 +1244,10 @@ function buildRow(f) {
   if (f.hint) {
     const hint = document.createElement("p");
     hint.className = "hint";
-    hint.textContent = f.hint;
+    hint.textContent =
+      f.key === "customArgs" && isMac()
+        ? f.hint.replace("xfreerdp", "sdl-freerdp3")
+        : f.hint;
     text.appendChild(hint);
   }
 
@@ -2023,8 +2046,9 @@ function openShortcutsModal() {
 
 function updateDiagBanner() {
   if (diagInfo && !diagInfo.freerdpFound) {
-    $("diag-text").textContent =
-      "FreeRDP (xfreerdp3 / xfreerdp) was not found. Install it or configure a custom path in Settings.";
+    $("diag-text").textContent = isMac()
+      ? "FreeRDP (sdl-freerdp3) was not found. Install it via Homebrew (brew install freerdp) or configure a custom path in Settings."
+      : "FreeRDP (xfreerdp3 / xfreerdp) was not found. Install it or configure a custom path in Settings.";
     $("diag-banner").hidden = false;
   } else {
     $("diag-banner").hidden = true;
@@ -2075,8 +2099,9 @@ function buildPaletteItems(q) {
     });
   }
 
+  const modKey = isMac() ? "⌘" : "Ctrl+";
   const actions = [
-    { label: "New connection", hint: "Create a saved RDP profile (Ctrl+N)", icon: "i-plus", run: newProfile },
+    { label: "New connection", hint: `Create a saved RDP profile (${modKey}N)`, icon: "i-plus", run: newProfile },
     { label: "Quick connect", hint: "Start a one-off session", icon: "i-arrow", run: openQuickConnect },
     { label: "Import .rdp file", hint: "Create a profile from an existing .rdp file", icon: "i-upload", run: triggerImportRdp },
     { label: "Search connections", hint: "Jump to the sidebar search (/)", icon: "i-search", run: focusSearch },
@@ -2497,6 +2522,7 @@ async function init() {
     diagInfo = await invoke("diagnostics");
     updateDiagBanner();
   } catch { /* ignore */ }
+  applyMacShortcutLabels();
   $("diag-dismiss").onclick = () => { $("diag-banner").hidden = true; };
 
   wirePasswordToggle($("pw-input"), $("pw-toggle"));

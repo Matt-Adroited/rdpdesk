@@ -381,6 +381,7 @@ impl Profile {
         if self.bpp > 0 {
             args.push(format!("/bpp:{}", self.bpp));
         }
+        #[cfg(not(target_os = "macos"))]
         if self.floatbar {
             args.push("/floatbar:sticky:off,default:visible,show:always".into());
         }
@@ -502,6 +503,7 @@ impl Profile {
         if !self.name.is_empty() {
             args.push(format!("/t:{}", self.name));
         }
+        #[cfg(not(target_os = "macos"))]
         if !self.wm_class.trim().is_empty() {
             args.push(format!("/wm-class:{}", self.wm_class.trim()));
         }
@@ -794,6 +796,7 @@ mod tests {
         assert!(joined.contains("/p:secret"));
         assert!(args.contains(&"/f".to_string()));
         assert!(args.contains(&"+auto-reconnect".to_string()));
+        #[cfg(not(target_os = "macos"))]
         assert!(joined.contains("/floatbar:sticky:off,default:visible,show:always"));
         assert!(joined.contains("/drive:dl,/home/matt/Downloads"));
         assert!(joined.contains("/sec:nla"));
@@ -858,6 +861,7 @@ mod tests {
         assert!(args.contains(&"/timeout:15000".to_string()));
         assert!(args.contains(&"/auto-reconnect-max-retries:5".to_string()));
         assert!(args.contains(&"/app:program:||calc,cmd:/foo".to_string()));
+        #[cfg(not(target_os = "macos"))]
         assert!(args.contains(&"/wm-class:rdp-winbox".to_string()));
     }
 

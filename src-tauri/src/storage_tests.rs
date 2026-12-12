@@ -30,6 +30,7 @@ fn child(dir: &Path, phase: &str, unavailable: bool) -> bool {
     command.status().unwrap().success()
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn unavailable_keyring_is_reported_without_overwriting_profiles() {
     let dir = TestDir::new();

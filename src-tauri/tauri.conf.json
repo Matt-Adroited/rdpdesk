@@ -28,10 +28,13 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "rpm", "appimage"],
+    "targets": "all",
     "category": "Utility",
     "shortDescription": "FreeRDP session manager",
     "longDescription": "Create, organize and launch FreeRDP remote desktop sessions.",
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    },
     "linux": {
       "deb": {
         "depends": ["freerdp3-x11 | freerdp2-x11", "libayatana-appindicator3-1"],
@@ -45,6 +48,7 @@
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
+      "icons/icon.icns",
       "icons/icon.png"
     ]
   }
