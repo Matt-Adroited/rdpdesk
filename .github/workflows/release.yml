@@ -46,7 +46,12 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - uses: taiki-e/install-action@cargo-tauri
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-binstall
+
+      - name: Install tauri-cli
+        run: cargo binstall -y "tauri-cli@^2"
 
       - name: Build Tauri bundles
         working-directory: src-tauri
