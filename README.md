@@ -22,15 +22,17 @@ cargo tauri build    # produces deb/rpm/AppImage bundles
 ## Layout
 
 - `src-tauri/src/profile.rs` — profile data model + xfreerdp argument builder (unit-tested)
-- `src-tauri/src/main.rs` — Tauri commands: profile CRUD, launch, session tracking/kill
+- `src-tauri/src/main.rs` — Tauri commands, launch, session tracking/kill
+- `src-tauri/src/storage.rs` — profile CRUD and persistent desktop keyring storage
 - `ui/` — static frontend; the editor form is generated from the field schema at the top of `ui/app.js`
 
 ## Notes
 
-- **Tray icon**: RDPDesk sits in the system tray with your profiles in the
-  menu (groups become submenus). Closing the main window exits the app; use
-  *Show Window* in the tray menu to bring it back after minimizing. On GNOME
-  the tray needs the
+- **Tray icon**: RDPDesk sits in the system tray with active sessions (raise /
+  disconnect), pinned profiles, and grouped connections as submenus. Enable
+  *Close window to tray* in **Settings** (bottom of the sidebar) to hide to the
+  tray on close; when exiting with active sessions running, RDPDesk asks before
+  quitting. On GNOME the tray needs the
   [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/);
   KDE shows it out of the box.
 - **Session toolbar**: enable *Session toolbar* on the Display tab for a
@@ -51,13 +53,12 @@ cargo tauri build    # produces deb/rpm/AppImage bundles
   Display tab, the session window is hidden from the taskbar and pager
   (`_NET_WM_STATE_SKIP_TASKBAR`), so RDPDesk's list is the only place it is
   tracked. Fullscreen sessions keep their taskbar entry regardless.
-- **Log**: the *☰ Log* button at the bottom of the sidebar opens a persistent
-  application log — every launch (command shown with masked password), session
-  end, and failure including the xfreerdp error lines. Failures don't toast —
-  they light a red badge on the Log button (or open the log directly when you
-  just clicked Launch). On disk: `~/.local/share/dev.matt.rdpdesk/logs/`
-  (`rdpdesk.log`, rotated at ~1 MB; the newest 30 per-session xfreerdp logs
-  are kept).
+- **Log**: the *Log* button at the bottom of the sidebar opens both the
+  persistent application log (`rdpdesk.log`, rotated at ~1 MB) and an in-app
+  viewer for the newest 30 per-session `xfreerdp` logs. Click any `full log:`
+  entry in the app log to jump directly to that session's raw output. Failures
+  light a red badge on the Log button (or open the log directly when you just
+  clicked Connect). On disk: `~/.local/share/dev.matt.rdpdesk/logs/` (mode `0600`).
 - **Changed host keys**: if a server's TLS certificate no longer matches the
   pin in `~/.config/freerdp/server/<host>_<port>.pem`, RDPDesk shows the new
   fingerprint and offers *Accept & reconnect*, which removes the stale pin so
@@ -65,14 +66,19 @@ cargo tauri build    # produces deb/rpm/AppImage bundles
   on a redirected connection (GNOME Remote Login's handover, some brokers) can
   never satisfy the pin — set the profile's certificate policy to *Ignore* on
   the Security tab instead.
-- **Fast navigation**: use *Quick connect* for an immediate session, `/` to
-  focus connection search, `Ctrl+K` for the command palette, and `Ctrl+N` for
-  a new profile. The sun button in the sidebar switches between dark and light
-  themes.
-- Profiles are stored at `~/.config/dev.matt.rdpdesk/profiles.json`.
-  Connection and gateway passwords are stored in the desktop keyring; older
-  plaintext passwords are migrated on first launch. Leave a password field
-  empty to be prompted at launch instead.
+- **Fast navigation**: use *Quick connect* for a true one-off session (or opt
+  in to save it), *Import .rdp* / export to move profiles between machines, `/`
+  to search connections by name/host/group/user, `Ctrl+K` for the command
+  palette (searches profiles, active sessions, and actions), and `Ctrl+N` for a
+  new profile. The sun/moon button switches between dark and light themes.
+- Profiles are stored atomically at `~/.config/dev.matt.rdpdesk/profiles.json`
+  (mode `0600`). Clicking **Save** stores each entry's connection and gateway
+  passwords in the desktop Secret Service (KDE Wallet or GNOME Keyring), so they
+  survive application restarts, logout, and reboot. Plaintext passwords are kept
+  out of `profiles.json` and out of the WebView UI, and are passed to FreeRDP 3
+  over `/args-from:stdin` so secrets do not appear in `/proc/<pid>/cmdline`.
+  Click **Clear** under a password field and save to remove a saved password and
+  be prompted at launch instead.
 - The Advanced tab appends arbitrary `xfreerdp` arguments, so any option not
   covered by the form is still reachable.
 - The footer shows the exact generated command (passwords masked).
@@ -82,3 +88,18 @@ cargo tauri build    # produces deb/rpm/AppImage bundles
 Add an entry to the relevant tab in `TABS` (`ui/app.js`), a field on
 `Profile` (`src-tauri/src/profile.rs`) with a default, and emit the argument
 in `build_args`.
+
+## Testing password persistence
+
+```bash
+cd src-tauri
+cargo test --locked
+# Opt-in: creates only random synthetic test entries in your desktop keyring,
+# verifies save/edit/reload/clear/delete in separate processes, then removes them.
+cargo test --locked profiles_persist_across_processes -- --ignored --nocapture
+```
+
+The regular suite checks that the selected credential backend is persistent and
+that an inaccessible keyring causes an error without changing the profile file.
+The opt-in check uses a temporary profile file, never your saved profiles, and
+never connects to a remote desktop.

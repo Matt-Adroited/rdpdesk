@@ -1,6 +1,6 @@
 [package]
 name = "rdpdesk"
-version = "0.2.0"
+version = "0.3.0"
 description = "FreeRDP session manager"
 edition = "2021"
 
@@ -14,11 +14,14 @@ serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
 shell-words = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-keyring = { version = "3", features = ["linux-native"] }
+# The kernel keyring is a temporary cache. Use the desktop Secret Service
+# for credentials that must survive application restarts, logout and reboot.
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # resize session windows the server refused to size (pure Rust, no C deps)
 x11rb = "0.13"
+libc = "0.2"
 
 [profile.release]
 strip = true
