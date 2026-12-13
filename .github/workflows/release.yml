@@ -24,7 +24,7 @@ jobs:
             target: aarch64-apple-darwin
             bundles: dmg
           - name: macos-x86_64
-            os: macos-latest
+            os: macos-15-intel
             target: x86_64-apple-darwin
             bundles: dmg
 
@@ -53,16 +53,40 @@ jobs:
       - name: Install tauri-cli
         run: cargo binstall -y "tauri-cli@^2"
 
+      - name: Cache bundled macOS FreeRDP 3
+        id: freerdp-cache
+        if: runner.os == 'macOS'
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/macos-bundle/freerdp
+          key: ${{ matrix.name }}-freerdp-3.34.2-sdl3-3.4.22-v1
+
+      - name: Build self-contained sdl-freerdp3 for macOS
+        if: runner.os == 'macOS' && steps.freerdp-cache.outputs.cache-hit != 'true'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "13.0"
+        run: bash scripts/build-macos-freerdp.sh src-tauri/macos-bundle/freerdp
+
       - name: Build Tauri bundles
         working-directory: src-tauri
         env:
           NO_STRIP: "true"
+          MACOSX_DEPLOYMENT_TARGET: "13.0"
         run: |
-          if [ -n "${{ matrix.target }}" ]; then
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            cargo tauri build --bundles ${{ matrix.bundles }} --target ${{ matrix.target }} --config tauri.macos-release.json
+          elif [ -n "${{ matrix.target }}" ]; then
             cargo tauri build --bundles ${{ matrix.bundles }} --target ${{ matrix.target }}
           else
             cargo tauri build --bundles ${{ matrix.bundles }}
           fi
+
+      - name: Verify bundled sdl-freerdp3 inside RDPDesk.app
+        if: runner.os == 'macOS'
+        run: |
+          BIN="src-tauri/target/${{ matrix.target }}/release/bundle/macos/RDPDesk.app/Contents/Resources/freerdp/sdl-freerdp3"
+          test -x "$BIN"
+          "$BIN" --version
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4

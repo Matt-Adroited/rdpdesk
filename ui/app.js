@@ -2010,8 +2010,11 @@ async function openSettingsModal() {
   const refreshDiagText = (d) => {
     const box = $("set-diag");
     if (!d) { box.textContent = "Probing environment…"; return; }
+    const pathLabel = d.freerdpFound
+      ? `${d.freerdpPath || "found"}${d.bundled ? " (bundled)" : ""}`
+      : "not found";
     box.textContent = [
-      `FreeRDP: ${d.freerdpFound ? (d.freerdpPath || "found") : "not found"}`,
+      `FreeRDP: ${pathLabel}`,
       d.freerdpVersion ? `Version: ${d.freerdpVersion}` : null,
       `Stdin args: ${d.argsFromStdin ? "enabled (/args-from:stdin)" : "fallback"}`,
       `Session: ${d.sessionType}`,

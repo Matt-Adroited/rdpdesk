@@ -8,9 +8,9 @@ tracked/killable from the app.
 
 ## Requirements
 
-- Rust + `tauri-cli` 2.x (`cargo install tauri-cli`)
-- **Linux**: `xfreerdp3` / `xfreerdp` (FreeRDP 3.x) on PATH, plus `webkit2gtk-4.1` / `gtk3` dev packages
-- **macOS**: FreeRDP 3 via Homebrew (`brew install freerdp`, providing `sdl-freerdp3`) and Xcode Command Line Tools
+- **macOS (DMG release)**: Self-contained — `sdl-freerdp3` is bundled inside `RDPDesk.app` (no Homebrew or Xcode Command Line Tools needed; macOS 13+).
+- **Linux**: `xfreerdp3` / `xfreerdp` (FreeRDP 3.x) on PATH; building from source also needs Rust + `tauri-cli` 2.x and `webkit2gtk-4.1` / `gtk3` dev packages.
+- **macOS (building from source)**: Rust + `tauri-cli` 2.x, Xcode Command Line Tools, and either `brew install freerdp` or `bash scripts/build-macos-freerdp.sh src-tauri/macos-bundle/freerdp` (with `--config tauri.macos-release.json`).
 
 ## Run / build
 

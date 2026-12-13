@@ -36,6 +36,7 @@ struct AppState {
     running: Mutex<HashMap<String, SessionEntry>>,
     minimize_to_tray: AtomicBool,
     freerdp_override: Mutex<String>,
+    bundled_freerdp: Mutex<Option<PathBuf>>,
     diagnostics: Mutex<Option<Diagnostics>>,
 }
 
@@ -45,6 +46,7 @@ impl Default for AppState {
             running: Mutex::new(HashMap::new()),
             minimize_to_tray: AtomicBool::new(false),
             freerdp_override: Mutex::new(String::new()),
+            bundled_freerdp: Mutex::new(None),
             diagnostics: Mutex::new(None),
         }
     }
@@ -97,6 +99,7 @@ struct SaveProfileResult {
 struct Diagnostics {
     platform: String,
     client_name: String,
+    bundled: bool,
     freerdp_found: bool,
     freerdp_path: Option<String>,
     freerdp_version: Option<String>,
@@ -647,10 +650,38 @@ fn default_client_name() -> &'static str {
     }
 }
 
+fn discover_bundled_freerdp(app: &AppHandle) -> Option<PathBuf> {
+    let rels = [
+        "freerdp/sdl-freerdp3",
+        "freerdp/sdl3-freerdp",
+        "freerdp/sdl-freerdp",
+        "macos-bundle/freerdp/sdl-freerdp3",
+    ];
+    if let Ok(res_dir) = app.path().resource_dir() {
+        for rel in rels {
+            let cand = res_dir.join(rel);
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for rel in ["../Resources/freerdp/sdl-freerdp3", "freerdp/sdl-freerdp3"] {
+                let cand = dir.join(rel);
+                if cand.is_file() {
+                    return Some(cand);
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Locate the FreeRDP client. Checks `RDPDESK_FREERDP`, then user settings override,
-/// then standard binary names on PATH (plus Homebrew paths on macOS because GUI
-/// `.app` bundles do not inherit interactive shell `$PATH`).
-fn find_freerdp(override_path: &str) -> Result<PathBuf, String> {
+/// then any bundled client inside the app resources, then standard binary names on PATH
+/// (plus Homebrew/MacPorts paths on macOS because GUI `.app` bundles do not inherit `$PATH`).
+fn find_freerdp(override_path: &str, bundled_path: Option<&Path>) -> Result<PathBuf, String> {
     if let Ok(p) = std::env::var("RDPDESK_FREERDP") {
         let cand = PathBuf::from(p);
         if cand.is_file() {
@@ -665,9 +696,14 @@ fn find_freerdp(override_path: &str) -> Result<PathBuf, String> {
         }
         return Err(format!("Configured FreeRDP binary not found: {custom}"));
     }
+    if let Some(bundled) = bundled_path {
+        if bundled.is_file() {
+            return Ok(bundled.to_path_buf());
+        }
+    }
 
     #[cfg(target_os = "macos")]
-    let names = ["sdl-freerdp3", "sdl-freerdp", "xfreerdp3", "xfreerdp"];
+    let names = ["sdl-freerdp3", "sdl3-freerdp", "sdl-freerdp", "xfreerdp3", "xfreerdp"];
     #[cfg(not(target_os = "macos"))]
     let names = ["xfreerdp3", "xfreerdp"];
 
@@ -703,17 +739,18 @@ fn find_freerdp(override_path: &str) -> Result<PathBuf, String> {
         .into())
 }
 
-fn probe_diagnostics(override_path: &str) -> Diagnostics {
+fn probe_diagnostics(override_path: &str, bundled_path: Option<&Path>) -> Diagnostics {
     let platform = std::env::consts::OS.to_string();
     #[cfg(target_os = "macos")]
     let session_type = "cocoa".to_string();
     #[cfg(not(target_os = "macos"))]
     let session_type = std::env::var("XDG_SESSION_TYPE").unwrap_or_else(|_| "unknown".into());
 
-    let Ok(bin) = find_freerdp(override_path) else {
+    let Ok(bin) = find_freerdp(override_path, bundled_path) else {
         return Diagnostics {
             platform,
             client_name: default_client_name().to_string(),
+            bundled: false,
             freerdp_found: false,
             freerdp_path: None,
             freerdp_version: None,
@@ -721,6 +758,7 @@ fn probe_diagnostics(override_path: &str) -> Diagnostics {
             session_type,
         };
     };
+    let bundled = bundled_path.is_some_and(|bp| bp == bin.as_path());
     let client_name = bin
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -751,6 +789,7 @@ fn probe_diagnostics(override_path: &str) -> Diagnostics {
     Diagnostics {
         platform,
         client_name,
+        bundled,
         freerdp_found: true,
         freerdp_path: Some(bin.display().to_string()),
         freerdp_version: version,
@@ -761,13 +800,14 @@ fn probe_diagnostics(override_path: &str) -> Diagnostics {
 
 fn cached_diagnostics(state: &AppState) -> Diagnostics {
     let override_path = state.freerdp_override.lock().unwrap().clone();
+    let bundled_path = state.bundled_freerdp.lock().unwrap().clone();
     let mut guard = state.diagnostics.lock().unwrap();
     if let Some(d) = guard.as_ref() {
         if d.freerdp_found {
             return d.clone();
         }
     }
-    let probed = probe_diagnostics(&override_path);
+    let probed = probe_diagnostics(&override_path, bundled_path.as_deref());
     *guard = Some(probed.clone());
     probed
 }
@@ -840,8 +880,9 @@ async fn probe_host(host: String, port: u16) -> Result<ProbeResult, String> {
 #[tauri::command]
 async fn list_monitors(state: State<'_, AppState>) -> Result<Vec<MonitorInfo>, String> {
     let override_path = state.freerdp_override.lock().unwrap().clone();
+    let bundled_path = state.bundled_freerdp.lock().unwrap().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let bin = find_freerdp(&override_path)?;
+        let bin = find_freerdp(&override_path, bundled_path.as_deref())?;
         let out = Command::new(&bin)
             .arg("/list:monitor")
             .output()
@@ -1199,7 +1240,8 @@ fn spawn_profile_inner(
     let log_file2 = log_file.try_clone().map_err(|e| e.to_string())?;
 
     let override_path = state.freerdp_override.lock().unwrap().clone();
-    let bin = find_freerdp(&override_path)?;
+    let bundled_path = state.bundled_freerdp.lock().unwrap().clone();
+    let bin = find_freerdp(&override_path, bundled_path.as_deref())?;
     let diag = cached_diagnostics(&state);
     let use_stdin = diag.args_from_stdin
         && args.iter().all(|a| !a.contains('\n') && !a.contains('\r'));
@@ -1636,14 +1678,17 @@ fn main() {
     tauri::Builder::default()
         .manage(AppState::default())
         .setup(|app| {
-            // Load persisted settings
-            if let Ok(sp) = settings_path(app.handle()) {
-                let settings = storage::load_settings(&sp);
+            {
                 let state: State<AppState> = app.state();
-                state
-                    .minimize_to_tray
-                    .store(settings.minimize_to_tray, Ordering::Relaxed);
-                *state.freerdp_override.lock().unwrap() = settings.freerdp_path;
+                *state.bundled_freerdp.lock().unwrap() = discover_bundled_freerdp(app.handle());
+                // Load persisted settings
+                if let Ok(sp) = settings_path(app.handle()) {
+                    let settings = storage::load_settings(&sp);
+                    state
+                        .minimize_to_tray
+                        .store(settings.minimize_to_tray, Ordering::Relaxed);
+                    *state.freerdp_override.lock().unwrap() = settings.freerdp_path;
+                }
             }
 
             let icon = app
