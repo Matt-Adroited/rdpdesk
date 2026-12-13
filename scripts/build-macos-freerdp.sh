@@ -76,6 +76,8 @@ cmake --install "$WORK_DIR/build-sdl3"
 SDL3_TTF_TAR="$WORK_DIR/src/SDL3_ttf-$SDL3_TTF_VER.tar.gz"
 fetch "https://github.com/libsdl-org/SDL_ttf/releases/download/release-${SDL3_TTF_VER}/SDL3_ttf-${SDL3_TTF_VER}.tar.gz" "$SDL3_TTF_TAR"
 tar -xzf "$SDL3_TTF_TAR" -C "$WORK_DIR/src"
+rm -rf "$WORK_DIR/src/SDL3_ttf-$SDL3_TTF_VER/external/freetype"
+git clone --depth 1 --branch VER-2-13-2-SDL https://github.com/libsdl-org/freetype.git "$WORK_DIR/src/SDL3_ttf-$SDL3_TTF_VER/external/freetype"
 cmake -S "$WORK_DIR/src/SDL3_ttf-$SDL3_TTF_VER" -B "$WORK_DIR/build-sdl3-ttf" -G "$CMAKE_GEN" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$PREFIX" \
@@ -112,6 +114,7 @@ cmake -S "$WORK_DIR/src/FreeRDP-$FREERDP_VER" -B "$WORK_DIR/build-freerdp" -G "$
   -DWITH_SAMPLE=OFF \
   -DWITH_MANPAGES=OFF \
   -DWITH_FFMPEG=OFF \
+  -DWITH_VIDEO_FFMPEG=OFF \
   -DWITH_SWSCALE=OFF \
   -DWITH_DSP_FFMPEG=OFF \
   -DWITH_CAIRO=OFF \
