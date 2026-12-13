@@ -81,10 +81,16 @@ jobs:
             cargo tauri build --bundles ${{ matrix.bundles }}
           fi
 
-      - name: Verify bundled sdl-freerdp3 inside RDPDesk.app
+      - name: Verify bundled sdl-freerdp3 inside DMG
         if: runner.os == 'macOS'
         run: |
-          BIN="src-tauri/target/${{ matrix.target }}/release/bundle/macos/RDPDesk.app/Contents/Resources/freerdp/sdl-freerdp3"
+          DMG="$(ls src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg | head -n 1)"
+          test -f "$DMG"
+          MNT="/tmp/rdpdesk-dmg"
+          mkdir -p "$MNT"
+          trap 'hdiutil detach "$MNT" -force >/dev/null 2>&1 || true' EXIT
+          hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$DMG"
+          BIN="$MNT/RDPDesk.app/Contents/Resources/freerdp/sdl-freerdp3"
           test -x "$BIN"
           "$BIN" --version
 
